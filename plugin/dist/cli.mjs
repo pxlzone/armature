@@ -15464,6 +15464,10 @@ var WARNING_INFO = {
 		group: "incomplete",
 		what: "An ignore entry gives no reason."
 	},
+	"style-contrast": {
+		group: "incomplete",
+		what: "The style: block in system.yaml puts text on a background it is hard to read on. Main text needs 4.5:1, secondary text 3:1."
+	},
 	"no-shape": {
 		group: "incomplete",
 		what: "A link does not say what data it carries."
@@ -22139,6 +22143,196 @@ function shapeRef(ix, text) {
 		also: []
 	} : null;
 }
+// src/style.ts
+/** Every colour a palette can set, by its name in system.yaml. Each is a CSS variable in the viewer. */
+var STYLE_TOKENS = {
+	bg: "page background, around the map",
+	canvas: "the map itself",
+	panel: "side panel, toolbar and popovers",
+	tile: "node tiles",
+	ink: "main text",
+	"ink-2": "secondary text",
+	"ink-3": "quiet text, planned outlines",
+	line: "borders and dividers",
+	"line-2": "stronger borders, idle links",
+	accent: "selection, active flow, links in focus",
+	"accent-bg": "background behind accented things",
+	red: "failing",
+	"red-bg": "background behind failing things",
+	amber: "stale, waiting",
+	"amber-bg": "background behind stale things",
+	ok: "verified",
+	heat: "activity and test heat",
+	green: "group hue",
+	blue: "group hue",
+	teal: "group hue",
+	purple: "group hue",
+	pink: "group hue",
+	orange: "group hue",
+	gray: "group hue"
+};
+/**
+* Built-in palettes. `paper` is the viewer's own stylesheet (viewer/src/styles.css), so it sets
+* nothing here; the others list what they change from it.
+*/
+var PALETTES = {
+	paper: {
+		title: "Paper",
+		light: {},
+		dark: {}
+	},
+	slate: {
+		title: "Slate",
+		light: {
+			bg: "#eef1f5",
+			canvas: "#f7f9fb",
+			panel: "#ffffff",
+			tile: "#ffffff",
+			ink: "#141a22",
+			"ink-2": "#4a5566",
+			"ink-3": "#7b8696",
+			line: "#d5dbe3",
+			"line-2": "#aeb8c5",
+			accent: "#2f6fde",
+			"accent-bg": "#e1ebfb",
+			heat: "#2f6fde"
+		},
+		dark: {
+			bg: "#11151b",
+			canvas: "#161b22",
+			panel: "#1c222b",
+			tile: "#222a34",
+			ink: "#e8edf3",
+			"ink-2": "#aab4c2",
+			"ink-3": "#7d8898",
+			line: "#2b333e",
+			"line-2": "#48525f",
+			accent: "#6ea2ff",
+			"accent-bg": "#1a2c4a",
+			heat: "#6ea2ff"
+		}
+	},
+	contrast: {
+		title: "High contrast",
+		light: {
+			bg: "#ffffff",
+			canvas: "#ffffff",
+			panel: "#ffffff",
+			tile: "#ffffff",
+			ink: "#000000",
+			"ink-2": "#262626",
+			"ink-3": "#4d4d4d",
+			line: "#8c8c8c",
+			"line-2": "#4d4d4d",
+			accent: "#0050c8",
+			"accent-bg": "#dbe7ff",
+			red: "#b3001b",
+			amber: "#8a5200",
+			ok: "#00702a",
+			heat: "#0050c8"
+		},
+		dark: {
+			bg: "#000000",
+			canvas: "#000000",
+			panel: "#0d0d0d",
+			tile: "#111111",
+			ink: "#ffffff",
+			"ink-2": "#e0e0e0",
+			"ink-3": "#b3b3b3",
+			line: "#666666",
+			"line-2": "#b3b3b3",
+			accent: "#66a3ff",
+			"accent-bg": "#0a2652",
+			red: "#ff6b6b",
+			amber: "#ffb347",
+			ok: "#5ee08a",
+			heat: "#66a3ff"
+		}
+	}
+};
+var HEX = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+var FUNC = /^(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch)\(\s*[-+0-9.%a-z\s,/]*\)$/i;
+var NAME = /^[a-z]{3,20}$/i;
+function isColor(v) {
+	return typeof v === "string" && (HEX.test(v) || FUNC.test(v) || NAME.test(v));
+}
+/** The colours for each mode: palette, then `colors:` for both modes, then `light:` and `dark:`. */
+function resolveStyle(input) {
+	if (!input) return void 0;
+	const palette = input.palette && PALETTES[input.palette] ? input.palette : "paper";
+	const p = PALETTES[palette];
+	const clean = (c) => Object.fromEntries(Object.entries(c ?? {}).filter(([k, v]) => k in STYLE_TOKENS && isColor(v)));
+	return {
+		palette,
+		mode: input.mode ?? "auto",
+		light: {
+			...p.light,
+			...clean(input.colors),
+			...clean(input.light)
+		},
+		dark: {
+			...p.dark,
+			...clean(input.colors),
+			...clean(input.dark)
+		}
+	};
+}
+/** WCAG contrast ratio of two hex colours, or undefined when either is not hex. */
+function contrast(a, b) {
+	const lum = (h) => {
+		if (!h || !HEX.test(h)) return void 0;
+		let x = h.slice(1);
+		if (x.length <= 4) x = [...x.slice(0, 3)].map((c) => c + c).join("");
+		const ch = [
+			0,
+			2,
+			4
+		].map((i) => parseInt(x.slice(i, i + 2), 16) / 255).map((c) => c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4);
+		return .2126 * ch[0] + .7152 * ch[1] + .0722 * ch[2];
+	};
+	const la = lum(a);
+	const lb = lum(b);
+	if (la === void 0 || lb === void 0) return void 0;
+	return (Math.max(la, lb) + .05) / (Math.min(la, lb) + .05);
+}
+var BASE = {
+	light: {
+		bg: "#f4efe4",
+		canvas: "#fbf8f1",
+		panel: "#fffdf8",
+		tile: "#ffffff",
+		ink: "#1d1b18",
+		"ink-2": "#5c574e"
+	},
+	dark: {
+		bg: "#171614",
+		canvas: "#1d1c19",
+		panel: "#22201d",
+		tile: "#2a2824",
+		ink: "#f0ece3",
+		"ink-2": "#b8b2a5"
+	}
+};
+/** Text and background pairs in a style that are hard to read: main text under 4.5:1, secondary under 3:1. */
+function lowContrast(s) {
+	const out = [];
+	for (const mode of ["light", "dark"]) {
+		const c = {
+			...BASE[mode],
+			...s[mode]
+		};
+		for (const back of [
+			"bg",
+			"canvas",
+			"panel",
+			"tile"
+		]) for (const [text, min] of [["ink", 4.5], ["ink-2", 3]]) {
+			const r = contrast(c[text], c[back]);
+			if (r !== void 0 && r < min) out.push(`${mode}: ${text} on ${back} is ${r.toFixed(1)}:1, under ${min}:1`);
+		}
+	}
+	return out;
+}
 // src/compile.ts
 var LOCK_FILE = "shapes.lock.json";
 var SCHEMA_ID = "https://armature.local/armature.schema.json";
@@ -22335,6 +22529,21 @@ function compile$1(root, opts = {}) {
 	const docsHome = cleanDocsSetting(sys.docs) ?? `${mdir}/docs`;
 	if (sys.docs !== void 0 && !cleanDocsSetting(sys.docs)) err("schema", `docs: "${sys.docs}" is not a folder inside the repo.`, void 0, `${mdir}/system.yaml`);
 	else if (sys.docs !== void 0 && !fs.existsSync(path.join(root, docsHome))) warn("reference", `docs: "${docsHome}" in system.yaml names a folder that does not exist.`, void 0, `${mdir}/system.yaml`);
+	let style;
+	if (sys.style && typeof sys.style === "object") {
+		for (const part of [
+			"colors",
+			"light",
+			"dark"
+		]) {
+			const c = sys.style[part];
+			if (!c || typeof c !== "object") continue;
+			for (const [k, v] of Object.entries(c)) if (!isColor(v)) err("schema", `style.${part}.${k}: "${String(v)}" is not a colour. Write a hex colour (#2f6fde), a CSS colour function (rgb(47 111 222), oklch(0.6 0.15 255)) or a colour name.`, void 0, `${mdir}/system.yaml`);
+		}
+		style = resolveStyle(sys.style);
+		const hard = style ? lowContrast(style) : [];
+		if (hard.length) warn("style-contrast", `style: in system.yaml makes text hard to read: ${hard.slice(0, 4).join("; ")}${hard.length > 4 ? "; …" : ""}.`, void 0, `${mdir}/system.yaml`);
+	}
 	const raws = [];
 	const walkNodes = (dirAbs, prefix, parent) => {
 		let entries;
@@ -24051,7 +24260,8 @@ function compile$1(root, opts = {}) {
 				...a.why ? { why: String(a.why) } : {}
 			})),
 			idleAccepts,
-			gate: sys.gate !== "off"
+			gate: sys.gate !== "off",
+			...style ? { style } : {}
 		},
 		nodes: order,
 		edges,
@@ -24527,7 +24737,7 @@ function show(g, ref, depth = 1) {
 		return out.join("\n") + also;
 	}
 	if (r.type === "flow") return showFlow(g, ix.flows.get(r.id)) + also;
-	if (r.type === "change") return showChange$1(g, ix.changes.get(r.id)) + also;
+	if (r.type === "change") return showChange(g, ix.changes.get(r.id)) + also;
 	return nodeCard(g, ix.nodes.get(r.id), depth).join("\n") + also;
 }
 function showFlow(g, f) {
@@ -24547,7 +24757,7 @@ function showFlow(g, f) {
 	}
 	return out.join("\n");
 }
-function showChange$1(g, c) {
+function showChange(g, c) {
 	const ix = index(g);
 	const out = [`change ${changeLine(c)}`];
 	if (c.why) out.push(`  why: ${c.why}`);
@@ -25866,6 +26076,9 @@ function rename(root, from, to) {
 var RUNNING = "viewer.json";
 /** The same change is not opened again in a new tab within this time. */
 var REOPEN_AFTER = 6e5;
+/** A page the agent just opened is given this long to load before the hook opens one itself. */
+var SETTLE_TRIES = 6;
+var SETTLE_PAUSE = 300;
 var runningFile = (root) => path.join(root, MODEL_DIR, ".cache", RUNNING);
 /** Called by "armature view" once it listens, so a hook can find it. */
 function noteViewer(root, url) {
@@ -25909,38 +26122,82 @@ function sessionUrl(base, session) {
 function ensureViewer(root) {
 	return (readRunning(root) ?? startViewer(root))?.url ?? null;
 }
-/** How many pages show the session view right now. Null when the viewer does not answer in time. */
+/** What is open in the viewer right now. Null when the viewer does not answer in time. */
 async function watchers(base) {
 	try {
-		const n = (await (await fetch(`${base.replace(/\/$/, "")}/watchers`, { signal: AbortSignal.timeout(800) })).json()).session;
-		return typeof n === "number" ? n : null;
+		const w = await (await fetch(`${base.replace(/\/$/, "")}/watchers`, { signal: AbortSignal.timeout(800) })).json();
+		if (typeof w.session !== "number") return null;
+		return {
+			session: w.session,
+			pages: typeof w.pages === "number" ? w.pages : w.session,
+			shown: w.shown && typeof w.shown === "object" ? w.shown : {}
+		};
 	} catch {
 		return null;
 	}
 }
-/**
-* The person watches a session on the diagram, so the progress view is open before the session's
-* first edit. `first` is true on that edit: with no view open, the edit is sent back once with the
-* address to open. On a later edit, if the agent could not open it, the hook opens it in the
-* default browser, once (`fallback`). Returns the reason to send the edit back, or null to let it through.
-*/
-async function progressGate(root, session, first, fallback, deps = {
+var defaults = {
 	allowed: openingAllowed,
 	viewer: ensureViewer,
 	watchers,
-	open: openBrowser
-}) {
+	open: openBrowser,
+	pause: (ms) => new Promise((r) => setTimeout(r, ms))
+};
+/**
+* True once the viewer shows what `seen` looks for. The agent repeats its edit right after it
+* opens the page, so the page may still be loading: ask a few times before giving up.
+* Also true when the viewer stops answering, so that nothing is opened on a guess.
+*/
+async function settles(base, seen, deps) {
+	for (let i = 0; i < SETTLE_TRIES; i++) {
+		if (i) await deps.pause(SETTLE_PAUSE);
+		const w = await deps.watchers(base);
+		if (!w || seen(w)) return true;
+	}
+	return false;
+}
+/**
+* The person watches a session on the diagram, so the progress view is open before the session's
+* first edit. `first` is true on that edit: with no session view open, the edit is sent back once
+* with the address to open. On a later edit, if the viewer still has no page open at all, the hook
+* opens it in the default browser, once (`fallback`). A page of any kind counts there: the person
+* has the diagram in front of them, and a second window in another browser is not wanted.
+* Returns the reason to send the edit back, or null to let it through.
+*/
+async function progressGate(root, session, first, fallback, deps = defaults) {
 	if (!session || !deps.allowed()) return null;
 	if (!first && !fallback()) return null;
 	const base = deps.viewer(root);
 	if (!base) return null;
-	if (await deps.watchers(base) !== 0) return null;
 	const url = sessionUrl(base, session);
 	if (!first) {
-		deps.open(url);
+		if (!await settles(base, (w) => w.pages > 0, deps)) deps.open(url);
 		return null;
 	}
-	return `Armature shows the person what this session does on the diagram, so the progress view is opened before the first edit: ${url}\n- In the Claude desktop app: open that address in the browser pane (the preview_start tool with "url"), and leave it open.\n- With no browser tool: say so in one line and go on. The next edit opens it in the person's default browser.\nThen make this edit again. This is asked once per session.`;
+	if ((await deps.watchers(base))?.session !== 0) return null;
+	return `Armature shows the person what this session does on the diagram, so the progress view is opened before the first edit: ${url}\n- In the Claude desktop app: open that address in the browser pane (the preview_start tool with "url", not a server name: the address must keep "?view=session"), and leave it open.\n- With no browser tool: say so in one line and go on. The next edit opens it in the person's default browser.\nThen make this edit again. This is asked once per session.`;
+}
+/**
+* The diagram of a change is in front of the person when they are asked to approve it.
+* If the viewer has not shown the change lately, the approving edit is sent back once (`first`)
+* for the agent to open it in the browser pane; when it comes again and the change is still not
+* shown, the hook opens the default browser. Returns the page's address (null when no viewer
+* could be reached) and, when the edit is to be sent back, the reason.
+*/
+async function changeGate(root, change, first, deps = defaults) {
+	if (!deps.allowed()) return { url: null };
+	const base = deps.viewer(root);
+	if (!base) return { url: null };
+	const url = changeUrl(base, change);
+	const shown = (w) => Date.now() - (w.shown[change] ?? 0) < REOPEN_AFTER;
+	const now = await deps.watchers(base);
+	if (!now || shown(now)) return { url };
+	if (first()) return {
+		url,
+		send: `This is not a refusal. The person approves change "${change}" on its diagram, so it is opened before they are asked: ${url}\n- In the Claude desktop app: open that address in the browser pane (the preview_start tool with "url").\n- With no browser tool: say so in one line and go on. It opens in the person's default browser.\nThen make this edit again, unchanged. The person is asked then.`
+	};
+	if (!await settles(base, shown, deps)) deps.open(url);
+	return { url };
 }
 function changeUrl(base, change) {
 	return `${base.replace(/\/$/, "")}/?lens=work&change=${encodeURIComponent(change)}`;
@@ -25987,28 +26244,6 @@ function openBrowser(url) {
 			stdio: "ignore"
 		}).unref();
 	} catch {}
-}
-/**
-* Opens the change in the viewer for the person to look at while they answer the prompt.
-* Returns the page's address, or null when no viewer could be reached.
-*/
-function showChange(root, change) {
-	if (!openingAllowed()) return null;
-	const running = readRunning(root) ?? startViewer(root);
-	if (!running) return null;
-	const url = changeUrl(running.url, change);
-	const opened = running.opened ?? {};
-	if (!(Date.now() - (opened[change] ?? 0) < REOPEN_AFTER)) {
-		openBrowser(url);
-		opened[change] = Date.now();
-		try {
-			fs.writeFileSync(runningFile(root), JSON.stringify({
-				...running,
-				opened
-			}));
-		} catch {}
-	}
-	return url;
 }
 // src/live.ts
 var LIVE_FILE = "live.jsonl";
@@ -26349,6 +26584,7 @@ function serve(root, port, github, opts = {}) {
 	viewerHtml();
 	const clients = /* @__PURE__ */ new Set();
 	const watching = /* @__PURE__ */ new Set();
+	const shown = /* @__PURE__ */ new Map();
 	const token = randomBytes(24).toString("hex");
 	let lastSeen = Date.now();
 	let owners = null;
@@ -26401,7 +26637,11 @@ function serve(root, port, github, opts = {}) {
 				"content-type": "application/json",
 				"cache-control": "no-store"
 			});
-			res.end(JSON.stringify({ session: watching.size }));
+			res.end(JSON.stringify({
+				session: watching.size,
+				pages: clients.size,
+				shown: Object.fromEntries(shown)
+			}));
 			return;
 		}
 		if (url === "/diff") {
@@ -26479,6 +26719,12 @@ function serve(root, port, github, opts = {}) {
 			return;
 		}
 		if (url === "/" || url === "/index.html") {
+			const change = new URL(req.url ?? "/", "http://x").searchParams.get("change");
+			if (change) {
+				shown.delete(change);
+				shown.set(change, Date.now());
+				if (shown.size > 100) shown.delete(shown.keys().next().value);
+			}
 			res.writeHead(200, {
 				"content-type": "text/html; charset=utf-8",
 				"cache-control": "no-store"
@@ -28008,6 +28254,22 @@ function once(root, name, key) {
 	fs.writeFileSync(marker, [...seen.slice(-50), key].join("\n"));
 	return true;
 }
+/** True when `key` was not seen under `name` in the last `ms`; the sighting is recorded. For a hook that asks, then acts when the same call comes back. */
+function onceIn(root, name, key, ms) {
+	const marker = path.join(root, MODEL_DIR, ".cache", name);
+	let seen = {};
+	try {
+		seen = JSON.parse(fs.readFileSync(marker, "utf8"));
+	} catch {}
+	const now = Date.now();
+	const fresh = !(now - (seen[key] ?? 0) < ms);
+	if (fresh) {
+		seen[key] = now;
+		fs.mkdirSync(path.dirname(marker), { recursive: true });
+		fs.writeFileSync(marker, JSON.stringify(Object.fromEntries(Object.entries(seen).slice(-50))));
+	}
+	return fresh;
+}
 /** Forgets that a session was told something, so it is told again (after the context was compacted). */
 function forget(root, names, key) {
 	for (const name of names) {
@@ -28107,8 +28369,13 @@ async function hook(name, rootFlag) {
 				}
 				const more = sec.lines.length - 5;
 				verdict.reason += `\n${sec.lines.length ? `Security:\n${sec.lines.slice(0, 5).join("\n")}${more > 0 ? `\n  and ${more} more: "armature approve" prints all` : ""}` : "Security: no new entry point, no sensitive data sent out, no secret."}`;
-				const graph = showChange(root, verdict.approves);
-				if (graph) verdict.reason = `Diagram of the change: ${graph}\n${verdict.reason}`;
+				const approves = verdict.approves;
+				const graph = await changeGate(root, approves, () => onceIn(root, "approval-shown.json", `${String(input.session_id ?? "")}:${approves}`, 12e4));
+				if (graph.send) {
+					decide("deny", graph.send);
+					return;
+				}
+				if (graph.url) verdict.reason = `Diagram of the change: ${graph.url}\n${verdict.reason}`;
 				notePendingApproval(root, verdict.approves, callKey(input.tool_input));
 			}
 			decide(verdict.decision, verdict.reason);
