@@ -27760,7 +27760,7 @@ function bashGate(root, command, cwd = root) {
 			reason
 		};
 	};
-	if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b/.test(command)) ask("This runs \"armature approve\". Allow it only if you reviewed the plan and want it built.");
+	if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b(?!\s+(?:--help|-h)\b)/.test(command)) ask("This runs \"armature approve\". Allow it only if you reviewed the plan and want it built.");
 	if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?confirm\b[^|;&\n]*\s["']?[\w.-]+:[\w-]+/.test(command)) ask("This runs \"armature confirm\" on a requirement: it records that you read the code and found the requirement true, with no test. Allow it only if you did.");
 	if (/(?:\blocalhost|\b127\.0\.0\.1|\[::1\]|\b0\.0\.0\.0)(?::\d+)?\/approve\b|x-armature-token|__ARMATURE_APPROVE__/i.test(command)) ask("This calls the viewer to approve a change. Allow it only if you reviewed the plan and want it built.");
 	const writes = /(?:^|[^<>|\d-])>{1,2}(?!&)|\b(?:sed|perl)\b[^|;&\n]*\s(?:-[A-Za-z]*i|--in-place)|\btee\b|(?<![-\w])(?:mv|cp|rm|ln|truncate|dd|install|sponge)\b|\byq\b[^|;&\n]*\s(?:-i|--inplace)|\bawk\b[^|;&\n]*\s-i\s*inplace|\b(?:python3?|node|ruby|deno|bun|tsx)\b/.test(command);
@@ -27771,7 +27771,11 @@ function bashGate(root, command, cwd = root) {
 		return !!name && !name.includes("/") && (/\.ya?ml$/.test(name) || /[*?[{]/.test(name));
 	};
 	const touched = named.find(isRecord) ?? new RegExp(`${mdir}/(?:changes/[^\\s'"]+\\.ya?ml|${"approvals.lock.json".replace(/\./g, "\\.")})`).exec(command)?.[0];
-	if (touched && writes) ask(`This command writes to ${touched}, which records what a person approved.`);
+	const lockFile = !!touched && !/\/changes\//.test(touched);
+	const replaces = shellTargets(command.replace(/(^|&&|\|\||;|\n|\|)\s*(?:sudo\s+)?(?:sed|perl|yq)\b[^|;&\n]*/g, "$1 :"), cwd).map((p) => path.relative(root, here(p)).replace(/\\/g, "/")).some(isRecord);
+	const approves = /\bstate\W{0,6}(?:approved|done)\b|\/(?:approved|done)\//i.test(command);
+	const recordWrite = lockFile ? replaces || /\bopen\([^)]*,\s*['"][^'"]*[wa+]|\.write|\bdump\(|writeFile|>\s*\S*approvals/.test(command) : replaces || approves;
+	if (touched && writes && recordWrite) ask(`This command writes to ${touched}, which records what a person approved.`);
 	const system = named.includes(`${mdir}/system.yaml`) || new RegExp(`${mdir}/system\\.ya?ml`).test(command);
 	if (writes && system && /\bgate["']?\s*[:=]\s*["']?off\b/.test(command) && gateOn(root)) ask("This command sets \"gate: off\": the planning gate goes off for everyone who works in this repo.");
 	let held = null;

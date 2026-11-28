@@ -253,6 +253,27 @@ describe('shell commands', () => {
     for (const cmd of ['node dist/cli.js check', "yq '.gate' armature/system.yaml"]) expect(bashGate(root, cmd), cmd).toBeNull();
   });
 
+  it('asks about a change file only when the command can approve it [req agent.hooks:approval-is-asked]', () => {
+    const root = repo();
+    // Everyday edits, reads and commits that name a change file or the approval record.
+    for (const cmd of [
+      "sed -i '' 's/^order: 18$/order: 25/' armature/changes/mail.yaml; armature check 2>&1 | tail -1",
+      `python3 - <<'EOF'\np='armature/changes/mail.yaml'; s=open(p).read()\ns=s.replace('why: old','why: new')\nopen(p,'w').write(s)\nEOF`,
+      'grep -l -i mail armature/changes/*.yaml | while read f; do echo "$f"; done; gh pr list | python3 -c "import sys; print(sys.stdin.read())"',
+      'gh pr checks 9 --watch >/dev/null 2>&1; git show origin/main:armature/changes/mail.yaml | head -3',
+      `python3 -c "import json; print(json.load(open('armature/approvals.lock.json')))"`,
+      'git status --short armature/approvals.lock.json > /tmp/s.txt',
+    ]) expect(bashGate(root, cmd), cmd).toBeNull();
+    // What can approve: the state named, whole content put in place, or the record itself written.
+    for (const cmd of [
+      `python3 - <<'EOF'\np='armature/changes/mail.yaml'; s=open(p).read()\nopen(p,'w').write(s.replace('state: proposed','state: approved'))\nEOF`,
+      'cp /tmp/mail.yaml armature/changes/mail.yaml',
+      'cat /tmp/x > armature/changes/mail.yaml',
+      `python3 -c "import json; json.dump({}, open('armature/approvals.lock.json','w'))"`,
+      'cp /tmp/lock.json armature/approvals.lock.json',
+    ]) expect(bashGate(root, cmd), cmd).toMatchObject({ decision: 'ask' });
+  });
+
   it('does not take a path in the home folder for a file in the repo', () => {
     const root = repo();
     expect(shellTargets('touch ~/notes/todo.ts', root)).toEqual([path.join(os.homedir(), 'notes/todo.ts')]);

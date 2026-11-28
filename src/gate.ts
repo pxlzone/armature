@@ -826,7 +826,7 @@ export function bashGate(root: string, command: string, cwd: string = root): Gat
     question ??= { decision: 'ask', reason };
   };
   // The command by its name, or the CLI file the launcher loads, run directly.
-  if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b/.test(command)) {
+  if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b(?!\s+(?:--help|-h)\b)/.test(command)) {
     ask('This runs "armature approve". Allow it only if you reviewed the plan and want it built.');
   }
   // Confirming a requirement says a person read the code and found it true: only that person can say so.
@@ -847,7 +847,14 @@ export function bashGate(root: string, command: string, cwd: string = root): Gat
     return !!name && !name.includes('/') && (/\.ya?ml$/.test(name) || /[*?[{]/.test(name));
   };
   const touched = named.find(isRecord) ?? new RegExp(`${mdir}/(?:changes/[^\\s'"]+\\.ya?ml|${APPROVALS_FILE.replace(/\./g, '\\.')})`).exec(command)?.[0];
-  if (touched && writes) {
+  // A change file is edited all day (order, why, steps). Only a command that can approve it asks: one that
+  // names the state, or puts whole content in it. A script that hides the word is "unrecorded-approval" in check.
+  const lockFile = !!touched && !/\/changes\//.test(touched);
+  const whole = command.replace(/(^|&&|\|\||;|\n|\|)\s*(?:sudo\s+)?(?:sed|perl|yq)\b[^|;&\n]*/g, '$1 :');
+  const replaces = shellTargets(whole, cwd).map((p) => path.relative(root, here(p)).replace(/\\/g, '/')).some(isRecord);
+  const approves = /\bstate\W{0,6}(?:approved|done)\b|\/(?:approved|done)\//i.test(command);
+  const recordWrite = lockFile ? replaces || /\bopen\([^)]*,\s*['"][^'"]*[wa+]|\.write|\bdump\(|writeFile|>\s*\S*approvals/.test(command) : replaces || approves;
+  if (touched && writes && recordWrite) {
     ask(`This command writes to ${touched}, which records what a person approved.`);
   }
   const system = named.includes(`${mdir}/system.yaml`) || new RegExp(`${mdir}/system\\.ya?ml`).test(command);
