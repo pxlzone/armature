@@ -753,6 +753,7 @@ export function shellTargets(command: string, cwd: string): string[] {
     const cmd = bare[0] === 'git' && bare[1] === 'mv' ? 'mv' : bare[0] === 'sudo' ? bare[1] : bare[0];
     const args = bare.slice(bare[0] === 'git' || bare[0] === 'sudo' ? 2 : 1).filter((a) => !a.startsWith('-') && !/^\d?>/.test(a));
     if (cmd === 'touch' || cmd === 'tee') args.forEach(add);
+    else if (cmd === 'dd') bare.filter((a) => a.startsWith('of=')).forEach((a) => add(a.slice(3)));
     // In-place editors: every argument that names a file is a target.
     else if ((cmd === 'sed' || cmd === 'perl' || cmd === 'yq' || cmd === 'truncate') && (cmd === 'truncate' || bare.some((a) => /^-[A-Za-z]*i/.test(a) || a === '--in-place' || a === '--inplace'))) {
       for (const a of bare.slice(1)) if (a && !a.startsWith('-') && fs.existsSync(path.resolve(dir, a)) && fs.statSync(path.resolve(dir, a)).isFile()) add(a);
@@ -826,7 +827,7 @@ export function bashGate(root: string, command: string, cwd: string = root): Gat
     question ??= { decision: 'ask', reason };
   };
   // The command by its name, or the CLI file the launcher loads, run directly.
-  if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b(?!\s+(?:--help|-h)\b)/.test(command)) {
+  if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b/.test(command)) {
     ask('This runs "armature approve". Allow it only if you reviewed the plan and want it built.');
   }
   // Confirming a requirement says a person read the code and found it true: only that person can say so.
@@ -846,15 +847,18 @@ export function bashGate(root: string, command: string, cwd: string = root): Gat
     const name = rel.startsWith(`${mdir}/changes/`) ? rel.slice(mdir.length + 9) : '';
     return !!name && !name.includes('/') && (/\.ya?ml$/.test(name) || /[*?[{]/.test(name));
   };
-  const touched = named.find(isRecord) ?? new RegExp(`${mdir}/(?:changes/[^\\s'"]+\\.ya?ml|${APPROVALS_FILE.replace(/\./g, '\\.')})`).exec(command)?.[0];
-  // A change file is edited all day (order, why, steps). Only a command that can approve it asks: one that
-  // names the state, or puts whole content in it. A script that hides the word is "unrecorded-approval" in check.
-  const lockFile = !!touched && !/\/changes\//.test(touched);
-  const whole = command.replace(/(^|&&|\|\||;|\n|\|)\s*(?:sudo\s+)?(?:sed|perl|yq)\b[^|;&\n]*/g, '$1 :');
-  const replaces = shellTargets(whole, cwd).map((p) => path.relative(root, here(p)).replace(/\\/g, '/')).some(isRecord);
-  const approves = /\bstate\W{0,6}(?:approved|done)\b|\/(?:approved|done)\//i.test(command);
-  const recordWrite = lockFile ? replaces || /\bopen\([^)]*,\s*['"][^'"]*[wa+]|\.write|\bdump\(|writeFile|>\s*\S*approvals/.test(command) : replaces || approves;
-  if (touched && writes && recordWrite) {
+  const isLock = (rel: string): boolean => rel === `${mdir}/${APPROVALS_FILE}` || rel === `${mdir}/${CONFIRMED_FILE}`;
+  const isChange = (rel: string): boolean => isRecord(rel) && !isLock(rel);
+  const lockHit = named.find(isLock) ?? new RegExp(`${mdir}/(?:${APPROVALS_FILE}|${CONFIRMED_FILE})`.replace(/\./g, '\\.')).exec(command)?.[0];
+  const changeHit = named.find(isChange) ?? new RegExp(`${mdir}/changes/[^\\s'"]+\\.ya?ml`).exec(command)?.[0];
+  const targets = (cmd: string): string[] => shellTargets(cmd, cwd).map((p) => path.relative(root, here(p)).replace(/\\/g, '/'));
+  // A change file is edited all day (order, why, steps), so it asks only when the command names the state or
+  // puts whole content in it. A script that hides the state is "unrecorded-approval" in check.
+  const patched = command.replace(/(^|&&|\|\||;|\n|\|)\s*(?:sudo\s+)?(?:sed|perl|yq)\b[^|;&\n<>]*\s(?:-[A-Za-z]*i\b|--in-?place)[^|;&\n<>]*/g, '$1 :');
+  const approves = /\bstate\W{0,6}(?:approved|done)\b|[/|#@!](?:approved|done)[/|#@!]/i.test(command);
+  const lockWrite = targets(command).some(isLock) || command !== patched || /\bopen\([^)]*,\s*['"][^'"]*[wa+]|\.write|\bdump\((?![^\n]*sys\.stdout)|writeFile/.test(command);
+  const touched = !writes ? undefined : lockHit && lockWrite ? lockHit : changeHit && (approves || targets(patched).some(isChange)) ? changeHit : undefined;
+  if (touched) {
     ask(`This command writes to ${touched}, which records what a person approved.`);
   }
   const system = named.includes(`${mdir}/system.yaml`) || new RegExp(`${mdir}/system\\.ya?ml`).test(command);

@@ -27691,6 +27691,7 @@ function shellTargets(command, cwd) {
 		const cmd = bare[0] === "git" && bare[1] === "mv" ? "mv" : bare[0] === "sudo" ? bare[1] : bare[0];
 		const args = bare.slice(bare[0] === "git" || bare[0] === "sudo" ? 2 : 1).filter((a) => !a.startsWith("-") && !/^\d?>/.test(a));
 		if (cmd === "touch" || cmd === "tee") args.forEach(add);
+		else if (cmd === "dd") bare.filter((a) => a.startsWith("of=")).forEach((a) => add(a.slice(3)));
 		else if ((cmd === "sed" || cmd === "perl" || cmd === "yq" || cmd === "truncate") && (cmd === "truncate" || bare.some((a) => /^-[A-Za-z]*i/.test(a) || a === "--in-place" || a === "--inplace"))) {
 			for (const a of bare.slice(1)) if (a && !a.startsWith("-") && fs.existsSync(path.resolve(dir, a)) && fs.statSync(path.resolve(dir, a)).isFile()) add(a);
 		} else if ((cmd === "cp" || cmd === "mv" || cmd === "install" || cmd === "ln") && args.length >= 2) {
@@ -27760,7 +27761,7 @@ function bashGate(root, command, cwd = root) {
 			reason
 		};
 	};
-	if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b(?!\s+(?:--help|-h)\b)/.test(command)) ask("This runs \"armature approve\". Allow it only if you reviewed the plan and want it built.");
+	if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?approve\b/.test(command)) ask("This runs \"armature approve\". Allow it only if you reviewed the plan and want it built.");
 	if (/(?:\barmature(?:\.mjs)?|\b(?:dist|src)\/cli\.(?:mjs|js|ts))["']?\s+(?:--root\s+\S+\s+)?confirm\b[^|;&\n]*\s["']?[\w.-]+:[\w-]+/.test(command)) ask("This runs \"armature confirm\" on a requirement: it records that you read the code and found the requirement true, with no test. Allow it only if you did.");
 	if (/(?:\blocalhost|\b127\.0\.0\.1|\[::1\]|\b0\.0\.0\.0)(?::\d+)?\/approve\b|x-armature-token|__ARMATURE_APPROVE__/i.test(command)) ask("This calls the viewer to approve a change. Allow it only if you reviewed the plan and want it built.");
 	const writes = /(?:^|[^<>|\d-])>{1,2}(?!&)|\b(?:sed|perl)\b[^|;&\n]*\s(?:-[A-Za-z]*i|--in-place)|\btee\b|(?<![-\w])(?:mv|cp|rm|ln|truncate|dd|install|sponge)\b|\byq\b[^|;&\n]*\s(?:-i|--inplace)|\bawk\b[^|;&\n]*\s-i\s*inplace|\b(?:python3?|node|ruby|deno|bun|tsx)\b/.test(command);
@@ -27770,12 +27771,16 @@ function bashGate(root, command, cwd = root) {
 		const name = rel.startsWith(`${mdir}/changes/`) ? rel.slice(mdir.length + 9) : "";
 		return !!name && !name.includes("/") && (/\.ya?ml$/.test(name) || /[*?[{]/.test(name));
 	};
-	const touched = named.find(isRecord) ?? new RegExp(`${mdir}/(?:changes/[^\\s'"]+\\.ya?ml|${"approvals.lock.json".replace(/\./g, "\\.")})`).exec(command)?.[0];
-	const lockFile = !!touched && !/\/changes\//.test(touched);
-	const replaces = shellTargets(command.replace(/(^|&&|\|\||;|\n|\|)\s*(?:sudo\s+)?(?:sed|perl|yq)\b[^|;&\n]*/g, "$1 :"), cwd).map((p) => path.relative(root, here(p)).replace(/\\/g, "/")).some(isRecord);
-	const approves = /\bstate\W{0,6}(?:approved|done)\b|\/(?:approved|done)\//i.test(command);
-	const recordWrite = lockFile ? replaces || /\bopen\([^)]*,\s*['"][^'"]*[wa+]|\.write|\bdump\(|writeFile|>\s*\S*approvals/.test(command) : replaces || approves;
-	if (touched && writes && recordWrite) ask(`This command writes to ${touched}, which records what a person approved.`);
+	const isLock = (rel) => rel === `${mdir}/approvals.lock.json` || rel === `${mdir}/confirmed.lock.json`;
+	const isChange = (rel) => isRecord(rel) && !isLock(rel);
+	const lockHit = named.find(isLock) ?? new RegExp(`${mdir}/(?:approvals.lock.json|confirmed.lock.json)`.replace(/\./g, "\\.")).exec(command)?.[0];
+	const changeHit = named.find(isChange) ?? new RegExp(`${mdir}/changes/[^\\s'"]+\\.ya?ml`).exec(command)?.[0];
+	const targets = (cmd) => shellTargets(cmd, cwd).map((p) => path.relative(root, here(p)).replace(/\\/g, "/"));
+	const patched = command.replace(/(^|&&|\|\||;|\n|\|)\s*(?:sudo\s+)?(?:sed|perl|yq)\b[^|;&\n<>]*\s(?:-[A-Za-z]*i\b|--in-?place)[^|;&\n<>]*/g, "$1 :");
+	const approves = /\bstate\W{0,6}(?:approved|done)\b|[/|#@!](?:approved|done)[/|#@!]/i.test(command);
+	const lockWrite = targets(command).some(isLock) || command !== patched || /\bopen\([^)]*,\s*['"][^'"]*[wa+]|\.write|\bdump\((?![^\n]*sys\.stdout)|writeFile/.test(command);
+	const touched = !writes ? void 0 : lockHit && lockWrite ? lockHit : changeHit && (approves || targets(patched).some(isChange)) ? changeHit : void 0;
+	if (touched) ask(`This command writes to ${touched}, which records what a person approved.`);
 	const system = named.includes(`${mdir}/system.yaml`) || new RegExp(`${mdir}/system\\.ya?ml`).test(command);
 	if (writes && system && /\bgate["']?\s*[:=]\s*["']?off\b/.test(command) && gateOn(root)) ask("This command sets \"gate: off\": the planning gate goes off for everyone who works in this repo.");
 	let held = null;
