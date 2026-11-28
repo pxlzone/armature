@@ -262,8 +262,9 @@ describe('shell commands', () => {
       'grep -l -i mail armature/changes/*.yaml | while read f; do echo "$f"; done; gh pr list | python3 -c "import sys; print(sys.stdin.read())"',
       'gh pr checks 9 --watch >/dev/null 2>&1; git show origin/main:armature/changes/mail.yaml | head -3',
       `python3 -c "import json; print(json.load(open('armature/approvals.lock.json')))"`,
-      'git status --short armature/approvals.lock.json > /tmp/s.txt',
       `python3 -c "import json, sys; json.dump(json.load(open('armature/approvals.lock.json')), sys.stdout, indent=2)"`,
+      'git status --short armature/approvals.lock.json > /tmp/s.txt',
+      'git add armature/approvals.lock.json armature/changes/mail.yaml && git commit -q -m "approve mail" 2>&1 | tail -1',
     ]) expect(bashGate(root, cmd), cmd).toBeNull();
     // What can approve: the state named, whole content put in place, or the record itself written.
     for (const cmd of [
@@ -275,6 +276,11 @@ describe('shell commands', () => {
       "sed 's/^order: 1$/order: 2/' /tmp/mail.yaml > armature/changes/mail.yaml",
       "sed -i '' '/^state:/s|proposed|approved|' armature/changes/mail.yaml",
       'dd if=/tmp/mail.yaml of=armature/changes/mail.yaml',
+      "sed -i '' '/^state:/s,proposed,approved,' armature/changes/mail.yaml",
+      'cat /tmp/mail.yaml>armature/changes/mail.yaml',
+      'dd if=/tmp/mail.yaml of="armature/changes/mail.yaml"',
+      'sponge armature/changes/mail.yaml < /tmp/mail.yaml',
+      `node -e 'require("node:fs").copyFileSync("/tmp/a.json", "armature/approvals.lock.json")'`,
       `sed -i '' 's/"by": "Sam"/"by": "Alex"/' armature/approvals.lock.json`,
       `node -e 'const fs=require("node:fs"); fs.writeFileSync("armature/changes/mail.yaml", "x"); fs.writeFileSync("armature/approvals.lock.json", "{}")'`,
     ]) expect(bashGate(root, cmd), cmd).toMatchObject({ decision: 'ask' });
