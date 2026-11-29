@@ -2,6 +2,7 @@ kind: library
 shared: false
 role: text answers for agents
 tech: [typescript]
+modify: stories
 code:
   - src/render.ts
   - src/codeview.ts

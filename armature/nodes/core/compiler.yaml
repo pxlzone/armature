@@ -2,6 +2,7 @@ kind: library
 shared: false
 role: resolves the model, computes status
 tech: [typescript, yaml, ajv, picomatch]
+modify: stories
 code:
   - src/compile.ts
   - src/types.ts
@@ -48,6 +49,9 @@ writes:
 calls:
   - to: core.code-graph#index
     note: Reads the index it built, and asks it for run-time drift and reachability.
+  - to: core.stories#collect
+    change: stories
+    note: After statuses are computed, so a claim can be held against the state of what backs it. Beats then join their changes like every other element.
   - to: outside.git#commands
   - to: outside.github#pull-requests
 

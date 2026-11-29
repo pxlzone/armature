@@ -12,6 +12,10 @@ holds:
     note: flows/
   - id: changes
     note: changes/
+  - id: stories
+    shape: Story
+    note: stories/, one file per story.
+    change: stories
   - id: documents
     note: Markdown with a header, in the documents folder or anywhere in the repo.
   - id: approvals

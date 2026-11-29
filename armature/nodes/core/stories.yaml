@@ -1,0 +1,46 @@
+kind: library
+shared: false
+role: reads stories, checks claims
+tech: [typescript, yaml]
+change: stories
+description: >-
+  A story is a page told in order. Each beat holds the question a reader has at that point, the
+  claim the page makes there and the parts of the model that back the claim. This module reads
+  armature/stories/, resolves what each beat names and says which claims run ahead of the system.
+code: [src/story.ts]
+tests: [test/story.test.ts]
+
+accepts:
+  - id: collect
+    via: in-process
+    gives: Story
+    note: collectStories(root, resolve, changes) returns the stories with the state of each beat, and the problems found in them. The compiler passes its own resolver, so a name means the same thing here as everywhere else.
+
+reads:
+  - project.model#stories
+
+rules:
+  - A beat is not a node. It holds no data and moves none, so it never appears on the architecture map and never counts against a view's budget.
+  - Whether a claim is backed is computed from the status of what it names. Never add a field in which a person types that a claim holds.
+  - A story holds what a page means to say. How a page performs is not part of the model, and no number about it goes into a story file.
+  - A model with no stories adds nothing to any answer, and a story with nothing wrong in it adds no line to "armature check".
+
+# Each requirement gets its test when the module is built: a title tagged "[req core.stories:<id>]" in test/story.test.ts.
+requirements:
+  - id: stories-are-optional
+    text: A model with no stories folder compiles to the same graph and the same problems as it did before stories existed.
+  - id: beats-need-no-links
+    text: Beats are ordered by the story file alone. No link between nodes is needed for one beat to follow another, and a "next" that names no beat of the story is an error.
+  - id: claims-ahead-are-said
+    text: A claim backed by something planned, building, stale or failing is reported, a claim that names nothing is unchecked, and neither is ever shown as backed.
+    covers: [claims]
+  - id: beats-join-changes
+    text: A beat tagged with a change is one of its elements. The approval records it, and a beat that joins the change later is reported as a scope change.
+  - id: expectations-are-approved
+    text: What a change expects of a beat is recorded with the approval, and rewording it afterwards is reported as a scope change.
+  - id: impact-reaches-claims
+    text: Impact on a node, an interface or a flow lists the beats whose claims it backs, so whoever changes the system sees which page leans on it.
+  - id: rename-reaches-stories
+    text: After a rename, no beat names the old name in what backs it, and a renamed story or beat is rewritten wherever a change or a document names it.
+  - id: manifest-lists-beats-and-files
+    text: The manifest lists every story, its beats in order, the files each beat renders and the commit, and nothing else from the model.

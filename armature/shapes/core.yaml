@@ -17,6 +17,46 @@ GateDecision:
 PullRequest:
   source: src/repo.ts#PrInfo
 
+# A page told in order, and what each step of it claims. Planned with the change "stories".
+Story:
+  change: stories
+  note: One file under armature/stories/. The id is the file name.
+  fields:
+    id: string
+    title: string
+    headline: string
+    audience: string?
+    goal: string?
+    beats: Beat[]
+    change: string?
+    modify: string?
+    file: string
+
+Beat:
+  change: stories
+  note: One step of a story, written as story/beat. The state is computed from what the claim names, and absent when the beat makes no claim.
+  fields:
+    id: string
+    ref: string
+    story: string
+    renders: string[]
+    asks: string?
+    claim: string?
+    proof: string?
+    backs: string[]
+    next: string?
+    change: string?
+    modify: string?
+    retire: string?
+    state: enum(backed|ahead|unchecked)?
+
+Expectation:
+  change: stories
+  note: What a change expects of one beat, written before the change is approved.
+  fields:
+    beat: string
+    text: string
+
 # What agent sessions are doing right now, for the viewer.
 Live:
   source: src/types.ts#Live

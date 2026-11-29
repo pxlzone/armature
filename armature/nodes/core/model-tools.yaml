@@ -2,6 +2,7 @@ kind: library
 shared: false
 role: rename, approve, baseline
 tech: [typescript, yaml]
+modify: stories
 code: [src/rename.ts, src/approve.ts, src/baseline.ts]
 tests: [test/tools.test.ts, test/gate-holes.test.ts]
 description: The few places where the tool writes to a model. Everything else only reads.
@@ -18,6 +19,9 @@ writes:
   - project.model#shapes
   - project.model#flows
   - project.model#changes
+  - to: project.model#stories
+    change: stories
+    note: A rename rewrites the names a story holds. Nothing else here writes a story.
   - project.model#documents
   - project.model#approvals
   - project.model#baseline
