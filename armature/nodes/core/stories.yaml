@@ -6,7 +6,8 @@ change: stories
 description: >-
   A story is a page told in order. Each beat holds the question a reader has at that point, the
   claim the page makes there and the parts of the model that back the claim. This module reads
-  armature/stories/, resolves what each beat names and says which claims run ahead of the system.
+  armature/stories/, resolves what each beat names and says which claims the system does not stand
+  behind.
 code: [src/story.ts]
 tests: [test/story.test.ts]
 
@@ -14,7 +15,7 @@ accepts:
   - id: collect
     via: in-process
     gives: Story
-    note: collectStories(root, resolve, changes) returns the stories with the state of each beat, and the problems found in them. The compiler passes its own resolver, so a name means the same thing here as everywhere else.
+    note: collectStories(root, files, resolve, statusOf) returns the stories with the state of each beat, and the problems found in them. The compiler passes the repo's file list, its own resolver and the status it computed for every element, so a name and a status mean the same thing here as everywhere else. Joining beats to changes stays in the compiler.
 
 reads:
   - project.model#stories
@@ -28,18 +29,24 @@ rules:
 # Each requirement gets its test when the module is built: a title tagged "[req core.stories:<id>]" in test/story.test.ts.
 requirements:
   - id: stories-are-optional
-    text: A model with no stories folder compiles to the same graph and the same problems as it did before stories existed.
+    text: A model with no stories folder compiles to the same graph, apart from an empty list of stories, and to the same problems as it did before stories existed.
   - id: beats-need-no-links
     text: Beats are ordered by the story file alone. No link between nodes is needed for one beat to follow another, and a "next" that names no beat of the story is an error.
-  - id: claims-ahead-are-said
-    text: A claim backed by something planned, building, stale or failing is reported, a claim that names nothing is unchecked, and neither is ever shown as backed.
+  - id: unbacked-claims-are-said
+    text: A claim is backed only when everything it names stands. One that names something planned, building, stale, failing, retiring or not seen in the code is reported as unbacked, and one that names nothing, or something no check could look at, is unchecked.
     covers: [claims]
+  - id: a-claim-never-fails-a-build
+    text: An unbacked or bare claim is a warning of the incomplete group, so a check that fails on wrong passes. A name in a story that resolves to nothing is an error.
+  - id: same-change-is-the-only-excuse
+    text: An unbacked claim is held back only while the beat's own change is open, and only for backing that the same change plans or builds. Stale, failing and retiring backing is always reported.
   - id: beats-join-changes
-    text: A beat tagged with a change is one of its elements. The approval records it, and a beat that joins the change later is reported as a scope change.
+    text: A beat tagged with a change is one of its elements, with its claim and what backs it. The approval records it, and a beat that joins later, a reworded claim or a dropped backing is reported as a scope change.
   - id: expectations-are-approved
     text: What a change expects of a beat is recorded with the approval, and rewording it afterwards is reported as a scope change.
   - id: impact-reaches-claims
     text: Impact on a node, an interface or a flow lists the beats whose claims it backs, so whoever changes the system sees which page leans on it.
+  - id: diff-shows-changed-claims
+    text: The diff against a git ref lists stories and beats added and removed, a claim that was reworded, and an entry added to or dropped from what backs it.
   - id: rename-reaches-stories
     text: After a rename, no beat names the old name in what backs it, and a renamed story or beat is rewritten wherever a change or a document names it.
   - id: manifest-lists-beats-and-files

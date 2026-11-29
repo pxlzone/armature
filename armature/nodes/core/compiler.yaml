@@ -61,6 +61,10 @@ rules:
   - A new warning code needs an entry in WARNING_INFO (src/types.ts) and a mention in SPEC.md section 8.
   - src/types.ts, src/refs.ts and src/style.ts are imported by the viewer. Keep them free of Node imports.
 
+todos:
+  - text: A shape read from code and tagged "modify" with one planned field is reported as shape-fields for every field the code has. The language skill says that is how a planned field is written, so the check and the skill disagree.
+    kind: bug
+
 requirements:
   - id: status-is-computed
     text: Planned, building, built and verified come from files and test reports. Nothing in the model can type them.

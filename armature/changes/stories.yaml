@@ -11,9 +11,12 @@ why: >-
 done_when:
   - A model with no stories folder gives the same "armature check" output as before this change.
   - Running "armature check" warns about a beat whose claim is backed by a planned flow, and stops warning once that flow is built.
+  - The same check with "--fail-on wrong" exits 0 while that warning stands.
+  - Tagging an element with "retire" makes the check warn about every beat whose claim it backs.
   - Running "armature impact" on a flow lists the beats that lean on it.
-  - A beat tagged with a change is listed among the elements "armature approve" prints for that change.
-  - Rewording what an approved change expects of a beat is reported as scope-changed.
+  - Running "armature diff" after rewording a claim lists the beat as changed, with the old and the new claim.
+  - A beat tagged with a change is listed, with its claim, among the elements "armature approve" prints for that change.
+  - Rewording an approved beat's claim, or what an approved change expects of a beat, is reported as scope-changed.
   - Running "armature stories --json" prints every story with its beats in order and the files each beat renders.
   - Running "armature rename" on a flow rewrites the "backs" of every beat that names it.
   - SPEC.md, the schema and the armature-language skill describe stories, and "npm test" passes.
