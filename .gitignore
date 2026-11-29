@@ -3,3 +3,4 @@
 viewer/dist
 .cache
 .claude/launch.json
+.DS_Store
