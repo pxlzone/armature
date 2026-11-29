@@ -21643,13 +21643,18 @@ function extractJava(root, source) {
 		}
 	}
 	const own = new Set(symbols.filter((s) => !s.name.includes(".")).map((s) => s.name));
+	const nested = /* @__PURE__ */ new Set();
+	for (const t of root.descendantsOfType([...JAVA_TYPES])) {
+		const n = t.childForFieldName("name")?.text;
+		if (n) nested.add(n);
+	}
 	const used = /* @__PURE__ */ new Map();
 	for (const id of root.descendantsOfType(["type_identifier", "identifier"])) {
 		const text = id.text;
-		if (!/^[A-Z][A-Za-z0-9_]*$/.test(text) || text.length < 2 || own.has(text) || explicit.has(text) || used.has(text)) continue;
+		if (!/^[A-Z][A-Za-z0-9_]*$/.test(text) || text.length < 2 || own.has(text) || nested.has(text) || explicit.has(text) || used.has(text)) continue;
 		if (id.type === "identifier") {
 			const p = id.parent;
-			if (!(p?.type === "method_invocation" && p.childForFieldName("object")?.id === id.id || p?.type === "field_access" && p.childForFieldName("object")?.id === id.id || p?.type === "method_reference" && p.namedChildren[0]?.id === id.id)) continue;
+			if (!(p?.type === "method_invocation" && p.childForFieldName("object")?.id === id.id || p?.type === "field_access" && p.childForFieldName("object")?.id === id.id || p?.type === "method_reference" && p.namedChildren[0]?.id === id.id || (p?.type === "marker_annotation" || p?.type === "annotation") && p.childForFieldName("name")?.id === id.id)) continue;
 		}
 		if (id.parent?.type === "type_parameter") continue;
 		used.set(text, id.startPosition.row + 1);
@@ -21792,10 +21797,11 @@ function makeResolver(root, files) {
 	}
 	aliases.sort((a, b) => b.dir.length - a.dir.length);
 	const javaRoots = /* @__PURE__ */ new Set();
-	const javaDirs = /* @__PURE__ */ new Set();
-	for (const f of files) {
+	const javaDirs = /* @__PURE__ */ new Map();
+	for (const f of [...files].sort()) {
 		if (!f.endsWith(".java") || SKIP$2.test(`/${f}`)) continue;
-		javaDirs.add(path.posix.dirname(f));
+		const d = path.posix.dirname(f);
+		javaDirs.set(d, [...javaDirs.get(d) ?? [], f]);
 		const segs = f.split("/");
 		const at = segs.indexOf("java");
 		javaRoots.add(at >= 0 && at < segs.length - 1 ? segs.slice(0, at + 1).join("/") : "");
@@ -21815,9 +21821,10 @@ function makeResolver(root, files) {
 			}
 			for (const r of ordered) {
 				const d = at(r, segs.join("/"));
-				if (javaDirs.has(d)) return {
+				const inDir = javaDirs.get(d);
+				if (inDir) return {
 					file: null,
-					files: [...files].filter((f) => f.endsWith(".java") && path.posix.dirname(f) === d).sort()
+					files: inDir
 				};
 			}
 			const pkgSegs = [...segs];
@@ -21926,7 +21933,7 @@ async function buildCodeIndex(root) {
 	const mdir = MODEL_DIR;
 	const wanted = repo.files.filter((f) => LANG_OF[path.extname(f)] && !SKIP$2.test(`/${f}`) && !f.endsWith(".d.ts") && !/\.min\.js$/.test(f) && !f.startsWith(`${mdir}/`));
 	const prior = readCodeIndex(root);
-	const old = prior?.extractor === 15 ? prior : null;
+	const old = prior?.extractor === 16 ? prior : null;
 	const files = {};
 	const resolve = makeResolver(root, all);
 	let parsed = 0;
@@ -22049,7 +22056,7 @@ async function buildCodeIndex(root) {
 	}
 	const index = {
 		version: 3,
-		extractor: 15,
+		extractor: 16,
 		builtAt: (/* @__PURE__ */ new Date()).toISOString(),
 		files
 	};
@@ -22986,10 +22993,18 @@ function reach(input) {
 	};
 	const tokens = (cmd) => [...[...cmd.matchAll(FILE_TOKEN)].map((m) => m[0]).filter((t) => !t.startsWith("http")), ...[...cmd.matchAll(/\b(?:uvicorn|gunicorn|hypercorn|daphne)\b[^&;|]*?\s([A-Za-z_][\w.]*):[A-Za-z_]\w*/g)].map((m) => `${m[1].replace(/\./g, "/")}.py`)];
 	for (const f of Object.values(idx.files)) if (f.test || isTestFile(f.path)) mark(f.path, "test");
+	let javaByName;
 	const javaClass = (name) => {
+		if (!javaByName) {
+			javaByName = /* @__PURE__ */ new Map();
+			for (const f of known) {
+				if (!f.endsWith(".java")) continue;
+				const base = path.posix.basename(f);
+				javaByName.set(base, [...javaByName.get(base) ?? [], f]);
+			}
+		}
 		const tail = `${name.trim().replace(/\./g, "/")}.java`;
-		for (const f of known) if (f === tail || f.endsWith(`/${tail}`)) return f;
-		return null;
+		return (javaByName.get(path.posix.basename(tail)) ?? []).find((f) => f === tail || f.endsWith(`/${tail}`)) ?? null;
 	};
 	for (const reg of files.filter((f) => /(^|\/)META-INF\/services\/[^/]+$/.test(f) || /(^|\/)aop\.xml$/.test(f))) {
 		let text = "";

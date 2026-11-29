@@ -161,4 +161,21 @@ describe('java code index', () => {
     expect(map).not.toContain('hidden');
     expect(findSymbol(g, idx, 'Helper')).toContain('svc/src/main/java/com/acme/util/Helper.java:3 [util]');
   });
+  it('counts a same-package annotation as a use, and a nested type as no use of another file', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'armature-java-'));
+    const dir = 'src/main/java/com/acme/app';
+    const write = (name: string, body: string): void => {
+      fs.mkdirSync(path.join(root, dir), { recursive: true });
+      fs.writeFileSync(path.join(root, dir, name), body);
+    };
+    write('App.java', 'package com.acme.app;\n\n@Audited\npublic class App {\n    @Timed(1)\n    void run() {\n        Builder b = new Builder();\n    }\n\n    static class Builder {\n    }\n}\n');
+    write('Audited.java', 'package com.acme.app;\n\npublic @interface Audited {\n}\n');
+    write('Timed.java', 'package com.acme.app;\n\npublic @interface Timed {\n    int value();\n}\n');
+    write('Builder.java', 'package com.acme.app;\n\npublic class Builder {\n}\n');
+    execFileSync('git', ['init', '-q'], { cwd: root });
+    execFileSync('git', ['add', '-A'], { cwd: root });
+    const r = await buildCodeIndex(root);
+    const files = r.index.files[`${dir}/App.java`].imports.map((i) => i.file).sort();
+    expect(files).toEqual([`${dir}/Audited.java`, `${dir}/Timed.java`]);
+  });
 });
