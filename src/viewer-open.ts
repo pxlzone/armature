@@ -177,7 +177,7 @@ function startViewer(root: string): Running | null {
   const cli = process.argv[1];
   if (!cli) return null;
   try {
-    const child = spawn(process.execPath, [cli, 'view', '--root', root, '--idle', String(IDLE_MINUTES)], { cwd: root, detached: true, stdio: 'ignore' });
+    const child = spawn(process.execPath, [cli, 'view', '--root', root, '--idle', String(IDLE_MINUTES)], { windowsHide: true, cwd: root, detached: true, stdio: 'ignore' });
     child.unref();
   } catch {
     return null;
@@ -195,7 +195,7 @@ export function openBrowser(url: string): void {
   const [cmd, args] =
     process.platform === 'darwin' ? ['open', [url]] : process.platform === 'win32' ? ['cmd', ['/c', 'start', '""', url]] : ['xdg-open', [url]];
   try {
-    spawn(cmd, args as string[], { detached: true, stdio: 'ignore' }).unref();
+    spawn(cmd, args as string[], { windowsHide: true, detached: true, stdio: 'ignore' }).unref();
   } catch {
     /* no browser to open */
   }

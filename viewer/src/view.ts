@@ -2,6 +2,7 @@
 // containers), edges lifted to the deepest visible ends, and a nested layout.
 import ELK from 'elkjs/lib/elk.bundled.js';
 import type { Edge, GNode, Graph } from '../../src/types.ts';
+import { listSize } from './files.ts';
 
 export const TILE = 56;
 export const HUB_W = 250;
@@ -19,6 +20,8 @@ export interface VNode {
   hub: boolean;
   /** Expanded in place: drawn as a container around its children. */
   container: boolean;
+  /** Opened onto its files: drawn as a panel that lists them. */
+  list: boolean;
   parent: string | null;
   level: number;
   x: number;
@@ -71,57 +74,21 @@ export interface ViewOptions {
   bundle?: boolean;
   /** Draw these edges instead of the model's data links (the Code lens passes import dependencies). */
   edges?: Edge[];
-  /** Imports between file blocks, drawn beside whatever else is drawn, where both files are on the map. */
-  fileEdges?: Edge[];
-}
-
-/** The id of the block drawn for one file of a node. It sits under the node's id, so it opens and closes with it. */
-export function fileId(node: string, path: string): string {
-  return `${node}.§${path.replace(/\./g, '‧')}`;
 }
 
 /**
- * The graph with each node's files as blocks inside it, so a node with code opens the way a group
- * does and shows what it is made of. Files a session edited (`first`) are always drawn; of the rest,
- * up to `cap` per node, code before tests, and one block stands for the others. Also returns the
- * imports between the files drawn, as links.
+ * The graph with each node's files on it, so a node with code opens the way a group does and
+ * lists what it is made of. Groups hold nodes, never files.
  */
-export function withFiles(g: Graph, first: Set<string>, cap: number): { graph: Graph; edges: Edge[] } {
-  if (!g.files) return { graph: g, edges: [] };
-  const nodes: GNode[] = [];
-  const idOf = new Map<string, string>();
-  const drawn: Array<{ id: string; imports: string[] }> = [];
-  for (const n of g.nodes) {
-    const all = g.files[n.id] ?? [];
-    if (n.children.length > 0 || all.length === 0) {
-      nodes.push(n);
-      continue;
-    }
-    const rank = (f: { path: string; test?: boolean }): number => (first.has(f.path) ? 0 : f.test ? 2 : 1);
-    const sorted = [...all].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
-    const keep = Math.max(cap, sorted.filter((f) => first.has(f.path)).length);
-    // One block for "1 more" would take the room of the file itself.
-    const shown = sorted.length - keep === 1 ? sorted : sorted.slice(0, keep);
-    const base = { ...n, parent: n.id, children: [], depth: n.depth + 1, hub: false, tech: [], tags: [], interfaces: [], requirements: [], todos: [], prs: [], docs: [], rules: [], ownRules: 0, status: 'built' as const, unused: false, change: undefined, modify: undefined, retire: undefined, activity: null, description: undefined, image: undefined, color: n.color };
-    const kids: GNode[] = shown.map((f) => {
-      const id = fileId(n.id, f.path);
-      idOf.set(f.path, id);
-      drawn.push({ id, imports: f.imports ?? [] });
-      const size = f.lines === undefined ? '' : `${f.lines} line${f.lines === 1 ? '' : 's'}`;
-      return { ...base, id, name: f.path.split('/').pop() ?? f.path, role: [f.test ? 'test' : '', size].filter(Boolean).join(', '), statusWhy: f.path, file: f };
-    });
-    const rest = sorted.length - shown.length;
-    if (rest > 0) kids.push({ ...base, id: `${n.id}.§more`, name: `${rest} more files`, role: 'not drawn one by one', statusWhy: `${rest} more files of ${n.id}`, file: { path: '', more: rest } });
-    nodes.push({ ...n, children: kids.map((k) => k.id) }, ...kids);
-  }
-  const edges: Edge[] = [];
-  for (const d of drawn) {
-    for (const path of d.imports) {
-      const to = idOf.get(path);
-      if (to) edges.push({ id: `file:${d.id}>${to}`, from: d.id, to, owner: d.id, verb: 'calls', async: false, shapes: [], returns: [], status: 'built', evidence: 'seen', code: { count: 1, kind: 'declared', via: 'import' } });
-    }
-  }
-  return { graph: { ...g, nodes }, edges };
+export function withFiles(g: Graph): Graph {
+  if (!g.files) return g;
+  const files = g.files;
+  return { ...g, nodes: g.nodes.map((n) => (n.children.length === 0 && files[n.id]?.length ? { ...n, fileList: files[n.id] } : n)) };
+}
+
+/** Whether a node opens in place: onto the nodes inside it, or onto its files. */
+export function opens(n: GNode): boolean {
+  return n.children.length > 0 || !!n.fileList?.length;
 }
 
 export function indexGraph(g: Graph): Index {
@@ -203,19 +170,19 @@ export function visibleGraph(g: Graph, ix: Index, o: ViewOptions): { nodes: Map<
       return;
     }
     const container = expanded.has(n.id) && n.children.length > 0;
-    const hub = n.hub && !container;
-    vnodes.set(n.id, { id: n.id, node: n, ghost: false, hub, container, parent, level, x: 0, y: 0, w: hub ? HUB_W : TILE, h: hub ? HUB_H : TILE });
+    const list = expanded.has(n.id) && n.children.length === 0 && !!n.fileList?.length;
+    const hub = n.hub && !container && !list;
+    const size = list ? listSize(n.fileList!, HEADER) : { w: hub ? HUB_W : TILE, h: hub ? HUB_H : TILE };
+    vnodes.set(n.id, { id: n.id, node: n, ghost: false, hub, container, list, parent, level, x: 0, y: 0, ...size });
     if (container) for (const c of n.children) addTree(ix.nodes.get(c)!, n.id, level + 1);
   };
   for (const n of g.nodes) if (n.parent === focus) addTree(n, null, 0);
 
   const merged = new Map<string, VEdge>();
-  for (const e of [...(o.edges ?? g.edges), ...(o.fileEdges ?? [])]) {
+  for (const e of o.edges ?? g.edges) {
     if (o.hidePlanned && e.status === 'planned') continue;
     const a = visibleFor(ix, e.from, focus, expanded);
     const b = visibleFor(ix, e.to, focus, expanded);
-    // An import between two files is drawn only between the files themselves: lifted to their nodes it would look like a link of the model.
-    if (e.id.startsWith('file:') && (a !== e.from || b !== e.to)) continue;
     if (!a || !b || a === b) continue;
     const aIn = focus === null || isInside(a, focus);
     const bIn = focus === null || isInside(b, focus);
@@ -225,7 +192,7 @@ export function visibleGraph(g: Graph, ix: Index, o: ViewOptions): { nodes: Map<
       if (inside || vnodes.has(id)) continue;
       const n = ix.nodes.get(id)!;
       if ((!showLibs && onlyLibraries(ix, n)) || planHidden(n)) continue;
-      vnodes.set(id, { id, node: n, ghost: true, hub: false, container: false, parent: null, level: 0, x: 0, y: 0, w: TILE, h: TILE });
+      vnodes.set(id, { id, node: n, ghost: true, hub: false, container: false, list: false, parent: null, level: 0, x: 0, y: 0, w: TILE, h: TILE });
     }
     if (!vnodes.has(a) || !vnodes.has(b)) continue;
     // Bundled: A to B and B to A share one line.
@@ -282,7 +249,7 @@ export async function buildView(g: Graph, ix: Index, o: ViewOptions): Promise<Vi
       id: v.id,
       width: v.w,
       height: v.h,
-      labels: v.hub ? [] : [{ id: `${v.id}__label`, text: v.node.name, width: LABEL_W, height: LABEL_H + (v.node.tech.length || v.node.tags.length ? TECH_H : 0) }],
+      labels: v.hub || v.list ? [] : [{ id: `${v.id}__label`, text: v.node.name, width: LABEL_W, height: LABEL_H + (v.node.tech.length || v.node.tags.length ? TECH_H : 0) }],
       layoutOptions: { 'elk.nodeLabels.placement': 'OUTSIDE V_BOTTOM H_CENTER' },
     };
   };

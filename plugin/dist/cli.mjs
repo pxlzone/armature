@@ -19596,6 +19596,7 @@ function git$1(root, args) {
 			"core.quotePath=false",
 			...args
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -19854,6 +19855,7 @@ function readPullRequests(root, cacheDir) {
 			"--json",
 			"number,title,url,headRefName,state,createdAt,mergedAt,author,files"
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -19942,9 +19944,23 @@ var LANG_OF = {
 	".mjs": "javascript",
 	".cjs": "javascript",
 	".py": "python",
-	".sql": "sql"
+	".rs": "rust",
+	".sql": "sql",
+	".java": "java"
 };
-var TEST_FILE = /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?|e2e)\/|(^|\/)test_[^/]+\.py$|_test\.py$/;
+var TEST_FILE = /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)(__tests__|tests?|e2e)\/|(^|\/)test_[^/]+\.py$|_test\.py$|(^|\/)tests\.rs$|_tests?\.rs$/;
+/**
+* Java test classes by name, as Maven Surefire and Failsafe pick them: *Test, *Tests, *TestCase, *IT, *ITCase anywhere,
+* and Test* or IT* inside a test source set. The folder alone says nothing: a test project keeps every source under src/test.
+* A class with test methods and another name is found by its annotations (see JAVA_TEST_METHOD).
+*/
+var JAVA_TEST_FILE = /[A-Za-z0-9_](?:Tests?|TestCase|IT|ITCase)\.java$|(^|\/)src\/[^/]*[tT]est[^/]*\/(?:.*\/)?(?:Test|IT)[A-Z0-9][^/]*\.java$/;
+/** Whether a path is a test file, by the conventions of its language. */
+function isTestFile(file) {
+	return file.endsWith(".java") ? JAVA_TEST_FILE.test(file) : TEST_FILE.test(file);
+}
+/** The hint a Java file carries when it has test methods; the index marks such a file as a test whatever its name. */
+var JAVA_TEST_HINT = "@Test";
 var TS_EXT = [
 	".ts",
 	".tsx",
@@ -19955,7 +19971,7 @@ var TS_EXT = [
 	".mjs",
 	".cjs"
 ];
-var SKIP$2 = /(^|\/)(node_modules|dist|build|\.next|\.turbo|coverage|vendor|__pycache__|\.venv)\//;
+var SKIP$2 = /(^|\/)(node_modules|dist|build|\.next|\.turbo|coverage|vendor|__pycache__|\.venv|target)\//;
 var MAX_BYTES$1 = 409600;
 function indexPath(root) {
 	return path.join(root, MODEL_DIR, ".cache", "code-index.json");
@@ -20425,7 +20441,7 @@ function tsHints(raw) {
 		...envHints(source, lineAt)
 	];
 }
-/** Environment variables the code reads by name: process.env, import.meta.env, Deno.env, Bun.env, os.environ, os.getenv. */
+/** Environment variables the code reads by name: process.env, import.meta.env, Deno.env, Bun.env, os.environ, os.getenv, Rust env::var and env!. */
 function envHints(source, lineAt) {
 	const out = [];
 	for (const re of [
@@ -20434,7 +20450,10 @@ function envHints(source, lineAt) {
 		/\bimport\.meta\.env\.([A-Z_][A-Z0-9_]*)\b/g,
 		/\bDeno\.env\.get\(\s*["'`]([A-Z_][A-Z0-9_]*)["'`]/g,
 		/\bos\.environ\[\s*["']([A-Z_][A-Z0-9_]*)["']\s*\]/g,
-		/\bos\.(?:environ\.get|getenv)\(\s*["']([A-Z_][A-Z0-9_]*)["']/g
+		/\bos\.(?:environ\.get|getenv)\(\s*["']([A-Z_][A-Z0-9_]*)["']/g,
+		/\bSystem\.getenv\(\s*"([A-Z_][A-Z0-9_]*)"/g,
+		/\b(?:env|dotenvy?)::var(?:_os)?\(\s*"([A-Z_][A-Z0-9_]*)"/g,
+		/\b(?:option_)?env!\(\s*"([A-Z_][A-Z0-9_]*)"/g
 	]) for (const m of source.matchAll(re)) out.push({
 		k: "env",
 		v: m[1],
@@ -20745,6 +20764,975 @@ function pyType(t) {
 		AnyUrl: "url"
 	}[s] ?? "json";
 }
+var RUST_PRIMS = /* @__PURE__ */ new Set([
+	"u8",
+	"u16",
+	"u32",
+	"u64",
+	"u128",
+	"usize",
+	"i8",
+	"i16",
+	"i32",
+	"i64",
+	"i128",
+	"isize",
+	"f32",
+	"f64",
+	"str",
+	"bool",
+	"char"
+]);
+/** Derives that mark a struct as data that crosses a boundary: the wire, a table row, an API schema. */
+var RUST_DATA_DERIVE = /\b(Serialize|Deserialize|FromRow|Queryable|Selectable|Insertable|Identifiable|AsChangeset|DeriveEntityModel|ToSchema|JsonSchema|Validate|SimpleObject|InputObject)\b/;
+var RUST_SCOPED = /* @__PURE__ */ new Set(["scoped_identifier", "scoped_type_identifier"]);
+function readCargo(text) {
+	const info = {
+		publish: true,
+		external: false,
+		paths: []
+	};
+	let section = "";
+	let libName;
+	for (const raw of text.split("\n")) {
+		const line = raw.replace(/\s+#.*$/, "").trim();
+		const head = /^\[\[?\s*([\w.-]+)\s*\]\]?$/.exec(line);
+		if (head) {
+			section = head[1];
+			continue;
+		}
+		const kv = /^([\w-]+)\s*=\s*(.+)$/.exec(line);
+		if (!kv) continue;
+		const [, key, value] = kv;
+		const str = /^["']([^"']*)["']/.exec(value)?.[1];
+		if (section === "package") {
+			if (key === "name" && str) info.name = str;
+			if (key === "publish" && /^false\b/.test(value)) info.publish = false;
+			if (key === "build" && str) info.paths.push(str);
+		} else if (section === "lib") {
+			if (key === "path" && str) info.libPath = str;
+			if (key === "name" && str) libName = str;
+			if (key === "crate-type" && /cdylib|staticlib/.test(value)) info.external = true;
+			if (key === "proc-macro" && /^true\b/.test(value)) info.external = true;
+		} else if (/^(bin|example|bench|test)$/.test(section) && key === "path" && str) info.paths.push(str);
+	}
+	info.crate = libName ?? info.name?.replace(/-/g, "_");
+	return info;
+}
+/** Rust source with comments blanked and line breaks kept. Lifetimes and char literals are stepped over, not read as strings. */
+function rustWithoutComments(source) {
+	const out = [];
+	const n = source.length;
+	let kept = 0;
+	let i = 0;
+	const blank = (from, to) => {
+		out.push(source.slice(kept, from), source.slice(from, to).replace(/[^\n]/g, " "));
+		kept = to;
+	};
+	while (i < n) {
+		const c = source[i];
+		if (c === "/" && source[i + 1] === "/") {
+			const eol = source.indexOf("\n", i);
+			const end = eol < 0 ? n : eol;
+			blank(i, end);
+			i = end;
+		} else if (c === "/" && source[i + 1] === "*") {
+			let depth = 1;
+			let j = i + 2;
+			for (; j < n && depth > 0; j++) if (source[j] === "/" && source[j + 1] === "*") depth++, j++;
+			else if (source[j] === "*" && source[j + 1] === "/") depth--, j++;
+			blank(i, j);
+			i = j;
+		} else if (c === "\"") {
+			let j = i + 1;
+			while (j < n && source[j] !== "\"") j += source[j] === "\\" ? 2 : 1;
+			i = j + 1;
+		} else if (c === "r" && /^r#*"/.test(source.slice(i, i + 20)) && (i === 0 || !/\w/.test(source[i - 1]) || source[i - 1] === "b")) {
+			const hashes = /^r(#*)/.exec(source.slice(i, i + 20))[1];
+			const end = source.indexOf(`"${hashes}`, i + 2 + hashes.length);
+			i = end < 0 ? n : end + 1 + hashes.length;
+		} else if (c === "'") {
+			const ch = /^'(?:\\[^']+|[^'\\])'/.exec(source.slice(i, i + 12));
+			i += ch ? ch[0].length : 1;
+		} else i++;
+	}
+	out.push(source.slice(kept));
+	return out.join("");
+}
+/** Attributes written above an item, a field or a variant. */
+function rustAttrs(node) {
+	const out = [];
+	for (let p = node.previousSibling; p && (p.type === "attribute_item" || p.type === "line_comment" || p.type === "block_comment"); p = p.previousSibling) if (p.type === "attribute_item") out.push(String(p.text));
+	return out;
+}
+/** The /// lines (or one doc block) above an item, with attributes in between skipped. */
+function rustDoc(node) {
+	const lines = [];
+	for (let p = node.previousSibling; p; p = p.previousSibling) {
+		if (p.type === "attribute_item") continue;
+		const t = String(p.text);
+		if (p.type === "line_comment" && /^\/\/\/(?!\/)/.test(t)) lines.unshift(t.replace(/^\/\/\/\s?/, "").trim());
+		else if (p.type === "block_comment" && /^\/\*\*(?!\*)/.test(t)) lines.unshift(...t.replace(/^\/\*\*|\*\/\s*$/g, "").split("\n").map((l) => l.replace(/^\s*\*\s?/, "").trim()));
+		else break;
+	}
+	const text = lines.filter(Boolean).join(" ");
+	return text ? oneLine(text, 140) : void 0;
+}
+function splitGeneric(args) {
+	const out = [];
+	let depth = 0;
+	let cur = "";
+	for (const ch of args) {
+		if (ch === "<" || ch === "(" || ch === "[") depth++;
+		if (ch === ">" || ch === ")" || ch === "]") depth--;
+		if (ch === "," && depth === 0) {
+			out.push(cur);
+			cur = "";
+		} else cur += ch;
+	}
+	if (cur) out.push(cur);
+	return out.filter((a) => !a.startsWith("'"));
+}
+function rustType(t) {
+	const s = t.trim().replace(/^&\s*(?:'\w+\s*)?(?:mut\s+)?/, "").replace(/^dyn\s+/, "").replace(/\s+/g, "");
+	const slice = /^\[(.+?)(?:;[^\]]+)?\]$/.exec(s);
+	if (slice) return slice[1] === "u8" ? "bytes" : `${rustType(slice[1]).replace(/\?$/, "")}[]`;
+	const gen = /^([\w:]+)<(.+)>$/.exec(s);
+	const base = (gen ? gen[1] : s).split("::").pop();
+	const args = gen ? splitGeneric(gen[2]) : [];
+	const inner = () => args[0] ? rustType(args[0]) : "json";
+	if (base === "Option") return `${inner().replace(/\?$/, "")}?`;
+	if (/^(Vec|VecDeque|HashSet|BTreeSet|IndexSet|SmallVec)$/.test(base)) return args[0] === "u8" ? "bytes" : `${inner().replace(/\?$/, "")}[]`;
+	if (/^(Box|Arc|Rc|Cow|Cell|RefCell|Mutex|RwLock|Json)$/.test(base)) return inner();
+	if (/^(HashMap|BTreeMap|IndexMap|Map)$/.test(base)) return "map<string,json>";
+	if (/^(String|str|char|PathBuf|Path|OsString)$/.test(base)) return "string";
+	if (/^[iu](8|16|32|64|128|size)$/.test(base)) return "int";
+	if (/^(f32|f64|Decimal|BigDecimal)$/.test(base)) return "float";
+	if (base === "bool") return "bool";
+	if (base === "Uuid") return "uuid";
+	if (/^(DateTime|NaiveDateTime|OffsetDateTime|PrimitiveDateTime|SystemTime|Timestamp)$/.test(base)) return "timestamp";
+	if (/^(NaiveDate|Date)$/.test(base)) return "date";
+	if (base === "Bytes") return "bytes";
+	if (base === "Url") return "url";
+	if (base === "Value") return "json";
+	return !gen && /^[A-Z][A-Za-z0-9]*$/.test(base) ? base : "json";
+}
+/** serde's rename_all, applied to a field (snake_case) or a variant (PascalCase). */
+function serdeCase(name, style) {
+	if (!style) return name;
+	const parts = name.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase().split("_").filter(Boolean);
+	const cap = (w) => w[0].toUpperCase() + w.slice(1);
+	switch (style) {
+		case "lowercase": return parts.join("");
+		case "UPPERCASE": return parts.join("").toUpperCase();
+		case "PascalCase": return parts.map(cap).join("");
+		case "camelCase": return parts.map((w, i) => i ? cap(w) : w).join("");
+		case "snake_case": return parts.join("_");
+		case "SCREAMING_SNAKE_CASE": return parts.join("_").toUpperCase();
+		case "kebab-case": return parts.join("-");
+		case "SCREAMING-KEBAB-CASE": return parts.join("-").toUpperCase();
+		default: return name;
+	}
+}
+/** One entry per name a use declaration brings in: "use a::{b, c as d, e::*}" is three. */
+function useLeaves(node, prefix) {
+	const segs = (n) => String(n.text).replace(/\s+/g, "").split("::").filter((x) => x && x !== "*");
+	switch (node.type) {
+		case "use_as_clause": {
+			const p = node.childForFieldName("path");
+			if (!p) return [];
+			const own = segs(p);
+			return [{
+				path: own.length === 1 && own[0] === "self" && prefix.length ? prefix : [...prefix, ...own],
+				alias: node.childForFieldName("alias")?.text
+			}];
+		}
+		case "scoped_use_list": {
+			const p = node.childForFieldName("path");
+			const list = node.childForFieldName("list");
+			return list ? useLeaves(list, p ? [...prefix, ...segs(p)] : prefix) : [];
+		}
+		case "use_list": return node.namedChildren.flatMap((c) => useLeaves(c, prefix));
+		case "use_wildcard": return [{
+			path: [...prefix, ...segs(node)],
+			glob: true
+		}];
+		case "self": return prefix.length ? [{ path: prefix }] : [];
+		default: return [{ path: [...prefix, ...segs(node)] }];
+	}
+}
+function rustHints(source, mainLine) {
+	const code = rustWithoutComments(source);
+	const lineAt = (i) => code.slice(0, i).split("\n").length;
+	const route = (p) => p.split("?")[0].replace(/<([^>./]+)(?:\.\.)?>/g, ":$1");
+	const out = [];
+	for (const m of code.matchAll(/(?:\.route\(\s*"(\/[^"]*)"\s*,|\bresource\(\s*"(\/[^"]*)"\s*\))/g)) {
+		const at = m.index ?? 0;
+		let tail = code.slice(at + m[0].length, at + m[0].length + 300);
+		const cut = tail.search(/\.route\(\s*"|\bresource\(|;/);
+		if (cut >= 0) tail = tail.slice(0, cut);
+		const ops = [...new Set([...tail.matchAll(/\b(get|post|put|patch|delete)\s*\(/g)].map((x) => x[1].toUpperCase()))];
+		const v = route(m[1] ?? m[2]);
+		if (ops.length) for (const op of ops) out.push({
+			k: "route",
+			v,
+			op,
+			l: lineAt(at)
+		});
+		else out.push({
+			k: "route",
+			v,
+			l: lineAt(at)
+		});
+	}
+	for (const m of code.matchAll(/#\[\s*(?:[\w:]+::)?(get|post|put|patch|delete)\s*\(\s*"(\/[^"]*)"/g)) out.push({
+		k: "route",
+		v: route(m[2]),
+		op: m[1].toUpperCase(),
+		l: lineAt(m.index ?? 0)
+	});
+	for (const m of code.matchAll(/"([^"\n]*?(\/api\/[A-Za-z0-9_\-/:.{}]+))[^"\n]*"/g)) out.push({
+		k: "http",
+		v: m[2].replace(/\/+$/, ""),
+		l: lineAt(m.index ?? 0)
+	});
+	for (const m of code.matchAll(/\b(insert_into|update|delete)\(\s*(?:\w+::)*([a-z_][a-z0-9_]*)::table\b|\b([a-z_][a-z0-9_]*)::table\b/g)) out.push({
+		k: "table",
+		v: m[2] ?? m[3],
+		op: m[1] ? "write" : "read",
+		l: lineAt(m.index ?? 0)
+	});
+	sqlHints(code, out, lineAt);
+	return [
+		...mainLine ? [{
+			k: "main",
+			v: "main",
+			l: mainLine
+		}] : [],
+		...dedupeHints(out).slice(0, 200),
+		...envHints(code, lineAt)
+	];
+}
+function extractRust(root, source) {
+	const symbols = [];
+	const imports = [];
+	const schemas = {};
+	const enums = {};
+	const spans = [];
+	const mods = /* @__PURE__ */ new Set();
+	const seenUses = /* @__PURE__ */ new Set();
+	let mainLine = 0;
+	const pub = (n) => n.namedChildren.some((c) => c.type === "visibility_modifier");
+	/** The declaration up to its body. */
+	const head = (n, body) => {
+		const s = (body ? String(n.text).slice(0, body.startIndex - n.startIndex) : String(n.text)).replace(/\s+/g, " ").trim().replace(/[;{]$/, "").trim();
+		return s.length > 150 ? `${s.slice(0, 149)}…` : s;
+	};
+	const add = (n, name, kind, exported, body) => {
+		symbols.push({
+			name,
+			kind,
+			line: n.startPosition.row + 1,
+			sig: head(n, body),
+			doc: rustDoc(n),
+			exported
+		});
+		spans.push([
+			n.startPosition.row,
+			n.endPosition.row,
+			name
+		]);
+	};
+	/** Inside an inline module, "super" is the file's own module. */
+	const fromInline = (p, depth) => {
+		let i = 0;
+		while (i < depth && p[i] === "super") i++;
+		if (!i) return p;
+		const rest = p.slice(i);
+		return rest[0] === "super" ? rest : ["self", ...rest];
+	};
+	const use = (n, depth, reexport) => {
+		seenUses.add(n.id);
+		const arg = n.childForFieldName("argument");
+		if (!arg) return;
+		const line = n.startPosition.row + 1;
+		for (const leaf of useLeaves(arg, [])) {
+			const p = fromInline(leaf.path, depth);
+			if (!p.length) continue;
+			const last = p[p.length - 1];
+			const local = leaf.alias ?? last;
+			imports.push(leaf.glob ? {
+				spec: p.join("::"),
+				names: ["*"],
+				line,
+				as: {}
+			} : {
+				spec: p.join("::"),
+				names: [last],
+				line,
+				as: local === "_" ? {} : { [local]: last }
+			});
+			if (reexport && local !== "_") symbols.push({
+				name: leaf.glob ? "*" : local,
+				kind: "reexport",
+				line,
+				sig: oneLine(String(n.text), 120).replace(/;$/, ""),
+				exported: true
+			});
+		}
+	};
+	const structSchema = (n, name, body) => {
+		const attrs = rustAttrs(n).join(" ");
+		if (!RUST_DATA_DERIVE.test(attrs) || body?.type !== "field_declaration_list") return;
+		const style = /\bserde\([^)]*\brename_all\s*=\s*"([^"]+)"/.exec(attrs)?.[1];
+		const fields = [];
+		for (const fd of body.namedChildren) {
+			if (fd.type !== "field_declaration") continue;
+			const key = fd.childForFieldName("name")?.text?.replace(/^r#/, "");
+			const ty = fd.childForFieldName("type")?.text;
+			if (!key || !ty) continue;
+			const fa = rustAttrs(fd).join(" ");
+			if (/\bserde\([^)]*\bskip\b/.test(fa)) continue;
+			const t = rustType(ty);
+			const optional = /\bserde\([^)]*\bdefault\b/.test(fa) && !t.endsWith("?");
+			fields.push({
+				name: /\b(?:serde|sqlx)\([^)]*\brename\s*=\s*"([^"]+)"/.exec(fa)?.[1] ?? serdeCase(key, style),
+				type: optional ? `${t}?` : t
+			});
+		}
+		const table = /\btable_name\s*=\s*"?([A-Za-z_][\w:]*)"?/.exec(attrs)?.[1]?.split("::").pop();
+		schemas[name] = {
+			kind: "rust",
+			...table ? { table } : {},
+			fields
+		};
+	};
+	const visit = (items, modPath, inTest) => {
+		const pre = modPath.length ? `${modPath.join("::")}::` : "";
+		for (const n of items) {
+			const name = n.childForFieldName?.("name")?.text;
+			const body = n.childForFieldName?.("body");
+			switch (n.type) {
+				case "use_declaration":
+					use(n, modPath.length, pub(n) && !inTest);
+					break;
+				case "extern_crate_declaration":
+					if (name) imports.push({
+						spec: name,
+						names: ["*"],
+						line: n.startPosition.row + 1,
+						as: { [n.childForFieldName("alias")?.text ?? name]: "*" }
+					});
+					break;
+				case "mod_item":
+					if (!name) break;
+					mods.add(name);
+					if (!body) imports.push({
+						spec: `mod::${[...modPath, name].join("::")}`,
+						names: ["*"],
+						line: n.startPosition.row + 1,
+						as: {}
+					});
+					else {
+						spans.push([
+							n.startPosition.row,
+							n.endPosition.row,
+							pre + name
+						]);
+						visit(body.namedChildren, [...modPath, name], inTest || rustAttrs(n).some((a) => /\bcfg\s*\(\s*(?:any\s*\(\s*)?test\b/.test(a)));
+					}
+					break;
+				case "function_item":
+				case "function_signature_item":
+					if (!name || inTest) break;
+					if (name === "main" && !modPath.length) mainLine = n.startPosition.row + 1;
+					add(n, pre + name, "function", pub(n), body);
+					break;
+				case "struct_item":
+				case "union_item":
+					if (!name || inTest) break;
+					add(n, pre + name, "class", pub(n), body?.type === "field_declaration_list" ? body : void 0);
+					structSchema(n, name, body);
+					break;
+				case "enum_item": {
+					if (!name || inTest) break;
+					add(n, pre + name, "enum", pub(n), body);
+					const variants = (body?.namedChildren ?? []).filter((v) => v.type === "enum_variant");
+					if (variants.length && variants.every((v) => !v.childForFieldName("body"))) {
+						const style = /\bserde\([^)]*\brename_all\s*=\s*"([^"]+)"/.exec(rustAttrs(n).join(" "))?.[1];
+						enums[name] = `enum(${variants.map((v) => /\bserde\([^)]*\brename\s*=\s*"([^"]+)"/.exec(rustAttrs(v).join(" "))?.[1] ?? serdeCase(v.childForFieldName("name")?.text ?? "", style)).join("|")})`;
+					}
+					break;
+				}
+				case "trait_item":
+					if (name && !inTest) add(n, pre + name, "interface", pub(n), body);
+					break;
+				case "type_item":
+					if (name && !inTest) add(n, pre + name, "type", pub(n));
+					break;
+				case "const_item":
+				case "static_item":
+					if (name && name !== "_" && !inTest) add(n, pre + name, "const", pub(n));
+					break;
+				case "macro_definition":
+					if (name && !inTest) add(n, pre + name, "function", rustAttrs(n).some((a) => /macro_export/.test(a)), n.namedChildren.find((c) => c.type === "macro_rule"));
+					break;
+				case "impl_item": {
+					const ty = String(n.childForFieldName("type")?.text ?? "").replace(/<[\s\S]*$/, "").split("::").pop();
+					if (!ty || inTest) break;
+					const ofTrait = !!n.childForFieldName("trait");
+					spans.push([
+						n.startPosition.row,
+						n.endPosition.row,
+						pre + ty
+					]);
+					for (const m of body?.namedChildren ?? []) {
+						const mname = m.type === "function_item" ? m.childForFieldName("name")?.text : void 0;
+						if (mname) add(m, `${pre}${ty}::${mname}`, "function", ofTrait || pub(m), m.childForFieldName("body"));
+					}
+					break;
+				}
+			}
+		}
+	};
+	visit(root.namedChildren, [], false);
+	for (const u of root.descendantsOfType("use_declaration")) if (!seenUses.has(u.id)) use(u, 0, false);
+	const own = new Set(symbols.filter((x) => x.kind !== "reexport" && !x.name.includes("::")).map((x) => x.name));
+	const locals = new Set(imports.flatMap((i) => Object.keys(i.as ?? {})));
+	/** The innermost item a row sits in. */
+	const encl = (row) => {
+		let best;
+		for (const s of spans) if (row >= s[0] && row <= s[1] && (!best || s[1] - s[0] < best[1] - best[0])) best = s;
+		return best?.[2];
+	};
+	const refs = /* @__PURE__ */ new Map();
+	const note = (n, row, called, self) => {
+		const where = encl(row);
+		if (where === self) return;
+		const key = `${n}|${where ?? ""}`;
+		const prev = refs.get(key);
+		if (prev) {
+			prev.x++;
+			if (called) prev.c = 1;
+		} else refs.set(key, {
+			n,
+			l: row + 1,
+			in: where,
+			c: called ? 1 : 0,
+			x: 1
+		});
+	};
+	const inUse = (node) => {
+		for (let a = node.parent; a && (RUST_SCOPED.has(a.type) || a.type.startsWith("use_") || a.type === "scoped_use_list"); a = a.parent) if (a.type === "use_declaration") return true;
+		return false;
+	};
+	const isCalled = (node) => {
+		let t = node;
+		let p = t.parent;
+		if (p?.type === "generic_function") {
+			t = p;
+			p = p.parent;
+		}
+		return p?.type === "call_expression" && p.childForFieldName("function")?.id === t.id || p?.type === "macro_invocation" && p.childForFieldName("macro")?.id === t.id || p?.type === "struct_expression" && p.childForFieldName("name")?.id === t.id;
+	};
+	const inline = /* @__PURE__ */ new Set();
+	for (const sc of root.descendantsOfType([...RUST_SCOPED])) {
+		if (RUST_SCOPED.has(sc.parent?.type) || inUse(sc)) continue;
+		const text = String(sc.text);
+		if (!/^[A-Za-z_]\w*(::[A-Za-z_]\w*)+$/.test(text)) continue;
+		const segs = text.split("::");
+		const h = segs[0];
+		const declared = mods.has(h);
+		if (!declared && h !== "crate" && h !== "super" && (!/^[a-z]/.test(h) || /^(self|std|core|alloc)$/.test(h) || RUST_PRIMS.has(h) || locals.has(h) || own.has(h))) continue;
+		if (!inline.has(text)) {
+			if (inline.size >= 150) continue;
+			inline.add(text);
+			imports.push({
+				spec: declared ? `self::${text}` : text,
+				names: [segs[segs.length - 1]],
+				line: sc.startPosition.row + 1,
+				as: { [text]: segs[segs.length - 1] }
+			});
+		}
+		note(text, sc.startPosition.row, isCalled(sc), text);
+	}
+	if (own.size || locals.size) for (const id of root.descendantsOfType(["identifier", "type_identifier"])) {
+		const text = id.text;
+		if (!own.has(text) && !locals.has(text)) continue;
+		const p = id.parent;
+		if (!p || inUse(id)) continue;
+		if (p.childForFieldName("name")?.id === id.id && (/_item$/.test(p.type) || p.type === "macro_definition" || p.type === "enum_variant" || RUST_SCOPED.has(p.type))) continue;
+		const module = locals.has(text) && !own.has(text) && /^[a-z_]/.test(text);
+		if (mods.has(text) && RUST_SCOPED.has(p.type)) continue;
+		let name = text;
+		let called;
+		if (p.type === "token_tree") {
+			let callee = id;
+			const sep = id.nextSibling;
+			if (module && sep?.text === "::" && sep.nextSibling?.type === "identifier") {
+				callee = sep.nextSibling;
+				name = `${text}.${callee.text}`;
+			}
+			called = callee.nextSibling?.type === "token_tree" && String(callee.nextSibling.text).startsWith("(");
+		} else {
+			let target = id;
+			while (RUST_SCOPED.has(target.parent?.type) && target.parent.childForFieldName("path")?.id === target.id) target = target.parent;
+			if (target.id !== id.id && module) name = `${text}.${p.childForFieldName("name")?.text ?? ""}`;
+			called = isCalled(target);
+		}
+		note(name, id.startPosition.row, called, text);
+	}
+	return {
+		symbols,
+		imports,
+		refs: [...refs.values()].slice(0, 600),
+		schemas,
+		enums,
+		hints: rustHints(source, mainLine)
+	};
+}
+/**
+* Resolves a Rust path to the module file it lands in. "mod x;" is x.rs or x/mod.rs next to the
+* declaring file; crate::, self:: and super:: walk from there; any other first segment is a child
+* module, a crate of this workspace (by its Cargo.toml name), or an outside package.
+*/
+function makeRustResolver(root, files) {
+	const join = (...parts) => path.posix.normalize(path.posix.join(...parts.filter(Boolean))).replace(/^\.\//, "");
+	const has = (p) => files.has(p) ? p : null;
+	const dirOf = (f) => path.posix.dirname(f) === "." ? "" : path.posix.dirname(f);
+	const cargo = /* @__PURE__ */ new Map();
+	for (const f of files) {
+		if (path.posix.basename(f) !== "Cargo.toml" || SKIP$2.test(`/${f}`)) continue;
+		try {
+			cargo.set(dirOf(f), readCargo(fs.readFileSync(path.join(root, f), "utf8")));
+		} catch {}
+	}
+	const libRoot = (dir) => {
+		const lib = cargo.get(dir)?.libPath;
+		return (lib ? has(join(dir, lib)) : null) ?? has(join(dir, "src/lib.rs")) ?? has(join(dir, "src/main.rs"));
+	};
+	const crates = /* @__PURE__ */ new Map();
+	for (const [dir, info] of cargo) {
+		const r = info.crate ? libRoot(dir) : null;
+		if (r && info.crate) crates.set(info.crate, r);
+	}
+	/** Files whose child modules sit beside them rather than in a folder of their own name. */
+	const flat = (f) => /^(mod|lib|main)$/.test(path.posix.basename(f, ".rs"));
+	const child = (file, name, strict) => {
+		const dir = dirOf(file);
+		const own = join(dir, path.posix.basename(file, ".rs"));
+		const dirs = flat(file) ? [dir] : strict ? [own] : [own, dir];
+		for (const d of dirs) {
+			const hit = has(join(d, `${name}.rs`)) ?? has(join(d, name, "mod.rs"));
+			if (hit && hit !== file) return hit;
+		}
+		return null;
+	};
+	const parent = (file) => {
+		const base = path.posix.basename(file, ".rs");
+		if (base === "lib" || base === "main") return null;
+		const dir = base === "mod" ? dirOf(dirOf(file)) : dirOf(file);
+		for (const c of [
+			join(dir, "mod.rs"),
+			join(dir, "lib.rs"),
+			join(dir, "main.rs"),
+			dir ? `${dir}.rs` : ""
+		]) if (c && c !== file && files.has(c)) return c;
+		return null;
+	};
+	const crateRoots = (file) => {
+		let dir = dirOf(file);
+		while (!cargo.has(dir) && dir) dir = dirOf(dir);
+		if (!cargo.has(dir)) for (let d = dirOf(file);; d = dirOf(d)) {
+			const hit = has(join(d, "lib.rs")) ?? has(join(d, "main.rs"));
+			if (hit || !d) return hit ? [hit] : [];
+		}
+		const rel = (dir ? file.slice(dir.length + 1) : file).split("/");
+		const out = [];
+		const own = /^(tests|examples|benches)$/.test(rel[0]) ? 1 : rel[0] === "src" && rel[1] === "bin" ? 2 : 0;
+		if (own) out.push(rel.length === own + 1 ? file : join(dir, ...rel.slice(0, own + 1), "main.rs"));
+		const lib = libRoot(dir);
+		const main = has(join(dir, "src/main.rs"));
+		if (file === main) out.push(main);
+		if (lib) out.push(lib);
+		if (main) out.push(main);
+		return [...new Set(out)].filter((f) => files.has(f));
+	};
+	const walk = (start, segs) => {
+		let cur = start;
+		let i = 0;
+		for (; i < segs.length; i++) {
+			const next = child(cur, segs[i], false);
+			if (!next) break;
+			cur = next;
+		}
+		return {
+			file: cur,
+			rest: segs.slice(i),
+			used: i
+		};
+	};
+	return (from, spec) => {
+		const segs = spec.split("::").filter(Boolean);
+		const head = segs[0];
+		if (head === "mod") {
+			const dir = dirOf(from);
+			const own = join(dir, path.posix.basename(from, ".rs"));
+			const tail = segs.slice(1);
+			for (const d of flat(from) ? [dir] : [own, dir]) {
+				const hit = has(join(d, ...tail.slice(0, -1), `${tail[tail.length - 1]}.rs`)) ?? has(join(d, ...tail, "mod.rs"));
+				if (hit) return {
+					file: hit,
+					rest: []
+				};
+			}
+			return {
+				file: null,
+				rest: []
+			};
+		}
+		if (head === "crate") {
+			const roots = crateRoots(from);
+			for (const r of roots) {
+				const w = walk(r, segs.slice(1));
+				if (w.used > 0) return {
+					file: w.file,
+					rest: w.rest
+				};
+			}
+			return {
+				file: roots[0] ?? null,
+				rest: segs.slice(1)
+			};
+		}
+		if (head === "self") {
+			const w = walk(from, segs.slice(1));
+			return {
+				file: w.file,
+				rest: w.rest
+			};
+		}
+		if (head === "super") {
+			let cur = from;
+			let i = 0;
+			for (; cur && segs[i] === "super"; i++) cur = parent(cur);
+			if (!cur) return {
+				file: null,
+				rest: segs.slice(i)
+			};
+			const w = walk(cur, segs.slice(i));
+			return {
+				file: w.file,
+				rest: w.rest
+			};
+		}
+		const start = child(from, head, true) ?? crates.get(head);
+		if (start) {
+			const w = walk(start, segs.slice(1));
+			return {
+				file: w.file,
+				rest: w.rest
+			};
+		}
+		return {
+			file: null,
+			pkg: /^(std|core|alloc)$/.test(head) ? void 0 : head,
+			rest: segs.slice(1)
+		};
+	};
+}
+/** The Javadoc right above a Java declaration, as one line without its @tags. */
+function javaDocOf(node) {
+	const prev = node.previousSibling;
+	if (!prev || prev.type !== "block_comment" || !String(prev.text).startsWith("/**") || node.startPosition.row - prev.endPosition.row > 1) return void 0;
+	const lines = String(prev.text).split("\n").map((l) => l.replace(/^\s*(\/\*\*?|\*\/|\*)\s?/, "").replace(/\*\/\s*$/, "").trim()).filter((l) => l && !l.startsWith("@")).map((l) => l.replace(/<[^>]+>/g, "").replace(/\{@\w+\s+([^}]*)\}/g, "$1"));
+	return lines.length ? oneLine(lines.join(" "), 140) : void 0;
+}
+var JAVA_TYPES = /* @__PURE__ */ new Set([
+	"class_declaration",
+	"interface_declaration",
+	"enum_declaration",
+	"record_declaration",
+	"annotation_type_declaration"
+]);
+/** The keywords of a modifiers node, without its annotations. */
+function javaModifiers(decl) {
+	const mods = decl.namedChildren?.find((c) => c.type === "modifiers");
+	return new Set((mods?.children ?? []).filter((c) => !c.type.includes("annotation")).map((c) => c.type));
+}
+function javaType(t, enums) {
+	const s = t.replace(/\s+/g, "").replace(/^final/, "");
+	const opt = /^Optional<(.+)>$/.exec(s)?.[1];
+	if (opt) return `${javaType(opt, enums).replace(/\?$/, "")}?`;
+	const list = /^(?:List|Set|Collection|Iterable|ArrayList|LinkedList|HashSet|Queue|Deque)<(.+)>$/.exec(s)?.[1];
+	if (list) return `${javaType(list, enums).replace(/\?$/, "")}[]`;
+	if (s.endsWith("[]")) return `${javaType(s.slice(0, -2), enums).replace(/\?$/, "")}[]`;
+	const map = /^(?:Map|HashMap|LinkedHashMap|TreeMap)<(.+),(.+)>$/.exec(s);
+	if (map) return `map<${javaType(map[1], enums)},${javaType(map[2], enums)}>`;
+	const known = {
+		String: "string",
+		char: "string",
+		Character: "string",
+		CharSequence: "string",
+		int: "int",
+		Integer: "int",
+		long: "int",
+		Long: "int",
+		short: "int",
+		Short: "int",
+		byte: "int",
+		Byte: "int",
+		BigInteger: "int",
+		double: "float",
+		Double: "float",
+		float: "float",
+		Float: "float",
+		BigDecimal: "float",
+		boolean: "bool",
+		Boolean: "bool",
+		UUID: "uuid",
+		LocalDate: "date",
+		LocalDateTime: "timestamp",
+		ZonedDateTime: "timestamp",
+		OffsetDateTime: "timestamp",
+		Instant: "timestamp",
+		Date: "timestamp",
+		URI: "url",
+		URL: "url",
+		Object: "json",
+		JsonNode: "json",
+		"byte[]": "bytes"
+	};
+	if (known[s]) return known[s];
+	if (enums[s]) return enums[s];
+	const bare = s.replace(/<.*>$/, "");
+	return /^[A-Z]\w*$/.test(bare) ? bare : "json";
+}
+/** Classes a framework starts without anyone naming them: aspects, the Spring application, web entry points, configuration. */
+var JAVA_STARTED_CLASS = /@(Aspect|SpringBootApplication|RestController|Controller|ControllerAdvice|RestControllerAdvice|Configuration|WebServlet|WebFilter|WebListener)\b/;
+/** Methods a framework calls: scheduled jobs, listeners, bean factories, lifecycle callbacks. */
+var JAVA_STARTED_METHOD = /@(Scheduled|EventListener|TransactionalEventListener|KafkaListener|RabbitListener|JmsListener|SqsListener|Bean|PostConstruct)\b/;
+/** JUnit and TestNG test methods. */
+var JAVA_TEST_METHOD = /@(?:Test|ParameterizedTest|RepeatedTest|TestFactory|TestTemplate)\b/;
+/** Lombok and record classes carry their fields in the code; everything else is behaviour. */
+var JAVA_DATA_ANNOTATIONS = /@(Data|Value|Builder|Getter|Setter|AllArgsConstructor|NoArgsConstructor|JsonProperty|Jacksonized)\b/;
+function extractJava(root, source) {
+	const symbols = [];
+	const imports = [];
+	const schemas = {};
+	const enums = {};
+	const explicit = /* @__PURE__ */ new Set();
+	const beanHints = [];
+	let pkg = "";
+	for (const top of root.children) {
+		const line = top.startPosition.row + 1;
+		if (top.type === "package_declaration") pkg = top.text.replace(/^package\s+|\s*;\s*$/g, "").trim();
+		else if (top.type === "import_declaration") {
+			const m = /^import\s+(static\s+)?([\w.$]+?)(\.\*)?\s*;/.exec(top.text.replace(/\s+/g, " "));
+			if (!m) continue;
+			const [, isStatic, spec, star] = m;
+			const last = spec.split(".").pop();
+			const names = star ? ["*"] : [last];
+			if (!star) explicit.add(last);
+			imports.push({
+				spec: isStatic && !star ? spec.slice(0, -last.length - 1) : spec,
+				names,
+				line,
+				as: star ? void 0 : { [last]: last }
+			});
+		} else if (JAVA_TYPES.has(top.type)) {
+			const name = top.childForFieldName("name")?.text;
+			if (!name) continue;
+			const exported = javaModifiers(top).has("public");
+			const kind = top.type === "interface_declaration" ? "interface" : top.type === "enum_declaration" ? "enum" : top.type === "annotation_type_declaration" ? "type" : "class";
+			symbols.push({
+				name,
+				kind,
+				line,
+				sig: signature(top.text),
+				doc: javaDocOf(top),
+				exported
+			});
+			const members = top.childForFieldName("body")?.namedChildren ?? [];
+			const annotations = top.namedChildren?.find((c) => c.type === "modifiers")?.text ?? "";
+			const starts = JAVA_STARTED_CLASS.exec(annotations)?.[1];
+			if (starts) beanHints.push({
+				k: "main",
+				v: `@${starts}`,
+				l: line
+			});
+			for (const m of members) {
+				if (m.type !== "method_declaration") continue;
+				const ml = m.startPosition.row + 1;
+				const mtext = m.namedChildren?.find((c) => c.type === "modifiers")?.text ?? "";
+				if (JAVA_TEST_METHOD.test(mtext)) beanHints.push({
+					k: "main",
+					v: JAVA_TEST_HINT,
+					l: ml
+				});
+				const called = JAVA_STARTED_METHOD.exec(mtext)?.[1];
+				if (called) beanHints.push({
+					k: "main",
+					v: `@${called}`,
+					l: ml
+				});
+				if (m.childForFieldName("name")?.text === "main" && javaModifiers(m).has("static") && /^\(\s*(?:final\s+)?String\s*(?:\[\]|\.\.\.)/.test(m.childForFieldName("parameters")?.text ?? "")) beanHints.push({
+					k: "main",
+					v: "main()",
+					l: ml
+				});
+			}
+			if (/@(Component|Service|Repository|Configuration|Controller|RestController|Profile)\b/.test(annotations)) for (const sup of top.namedChildren.filter((c) => c.type === "superclass" || c.type === "super_interfaces" || c.type === "extends_interfaces")) {
+				const list = sup.type === "superclass" ? sup.namedChildren : sup.namedChildren.flatMap((c) => c.type === "type_list" ? c.namedChildren : [c]);
+				for (const t of list) {
+					const tname = t.type === "type_identifier" ? t.text : t.namedChildren?.find((c) => c.type === "type_identifier")?.text;
+					if (tname) beanHints.push({
+						k: "bean",
+						v: tname,
+						op: sup.type === "superclass" ? "extends" : "implements",
+						l: line
+					});
+				}
+			}
+			if (top.type === "enum_declaration") {
+				const constants = members.filter((m) => m.type === "enum_constant").map((m) => m.childForFieldName("name")?.text).filter(Boolean);
+				if (constants.length && constants.length <= 60) enums[name] = `enum(${constants.join("|")})`;
+			}
+			let count = 0;
+			for (const m of members) {
+				if (m.type !== "method_declaration" || count >= 80) continue;
+				const mm = javaModifiers(m);
+				if (mm.has("private")) continue;
+				const mname = m.childForFieldName("name")?.text;
+				if (!mname) continue;
+				count++;
+				symbols.push({
+					name: `${name}.${mname}`,
+					kind: "function",
+					line: m.startPosition.row + 1,
+					sig: signature(m.text).replace(/;$/, ""),
+					doc: javaDocOf(m),
+					exported: exported && (mm.has("public") || top.type === "interface_declaration")
+				});
+			}
+			const annotated = JAVA_DATA_ANNOTATIONS.test(top.text.slice(0, top.text.indexOf(name)));
+			if (top.type === "record_declaration" || top.type === "class_declaration" && annotated) {
+				const fields = [];
+				if (top.type === "record_declaration") for (const p of top.childForFieldName("parameters")?.namedChildren ?? []) {
+					const ty = p.childForFieldName("type")?.text;
+					const fname = p.childForFieldName("name")?.text;
+					if (ty && fname) fields.push({
+						name: fname,
+						type: javaType(ty, enums)
+					});
+				}
+				else for (const f of members) {
+					if (f.type !== "field_declaration" || javaModifiers(f).has("static")) continue;
+					const ty = f.childForFieldName("type")?.text;
+					for (const d of f.namedChildren.filter((c) => c.type === "variable_declarator")) {
+						const fname = d.childForFieldName("name")?.text;
+						if (ty && fname) fields.push({
+							name: fname,
+							type: javaType(ty, enums)
+						});
+					}
+				}
+				if (fields.length) schemas[name] = {
+					kind: "java",
+					fields
+				};
+			}
+		}
+	}
+	const own = new Set(symbols.filter((s) => !s.name.includes(".")).map((s) => s.name));
+	const nested = /* @__PURE__ */ new Set();
+	for (const t of root.descendantsOfType([...JAVA_TYPES])) {
+		const n = t.childForFieldName("name")?.text;
+		if (n) nested.add(n);
+	}
+	const used = /* @__PURE__ */ new Map();
+	for (const id of root.descendantsOfType(["type_identifier", "identifier"])) {
+		const text = id.text;
+		if (!/^[A-Z][A-Za-z0-9_]*$/.test(text) || text.length < 2 || own.has(text) || nested.has(text) || explicit.has(text) || used.has(text)) continue;
+		if (id.type === "identifier") {
+			const p = id.parent;
+			if (!(p?.type === "method_invocation" && p.childForFieldName("object")?.id === id.id || p?.type === "field_access" && p.childForFieldName("object")?.id === id.id || p?.type === "method_reference" && p.namedChildren[0]?.id === id.id || (p?.type === "marker_annotation" || p?.type === "annotation") && p.childForFieldName("name")?.id === id.id)) continue;
+		}
+		if (id.parent?.type === "type_parameter") continue;
+		used.set(text, id.startPosition.row + 1);
+	}
+	for (const [name, line] of used) imports.push({
+		spec: pkg ? `${pkg}.${name}` : name,
+		names: [name],
+		line,
+		as: { [name]: name },
+		implicit: true
+	});
+	const known = /* @__PURE__ */ new Set([...own, ...explicit]);
+	for (const i of imports) for (const n of Object.keys(i.as ?? {})) known.add(n);
+	const spans = [];
+	for (const top of root.children) {
+		if (!JAVA_TYPES.has(top.type)) continue;
+		const tname = top.childForFieldName("name")?.text;
+		if (!tname) continue;
+		spans.push([
+			top.startPosition.row,
+			top.endPosition.row,
+			tname
+		]);
+		for (const m of top.childForFieldName("body")?.namedChildren ?? []) {
+			if (m.type !== "method_declaration" && m.type !== "constructor_declaration") continue;
+			const mname = m.childForFieldName("name")?.text;
+			if (mname) spans.unshift([
+				m.startPosition.row,
+				m.endPosition.row,
+				`${tname}.${mname}`
+			]);
+		}
+	}
+	const encl = (row) => spans.find(([a, b]) => row >= a && row <= b)?.[2];
+	const refs = /* @__PURE__ */ new Map();
+	for (const id of root.descendantsOfType(["identifier", "type_identifier"])) {
+		const text = id.text;
+		if (!known.has(text)) continue;
+		const p = id.parent;
+		if (!p || p.type === "import_declaration" || p.type === "scoped_identifier" || p.type === "package_declaration") continue;
+		if (JAVA_TYPES.has(p.type) && p.childForFieldName("name")?.id === id.id) continue;
+		const called = p.type === "method_invocation" && (p.childForFieldName("name")?.id === id.id || p.childForFieldName("object")?.id === id.id) || p.type === "object_creation_expression" && p.childForFieldName("type")?.id === id.id || p.type === "method_reference" || p.type === "superclass" || p.type === "super_interfaces" || p.type === "type_list" || (p.type === "marker_annotation" || p.type === "annotation") && p.childForFieldName("name")?.id === id.id;
+		const row = id.startPosition.row;
+		const where = encl(row);
+		if (where === text) continue;
+		const key = `${text}|${where ?? ""}`;
+		const prev = refs.get(key);
+		if (prev) {
+			prev.x++;
+			if (called) prev.c = 1;
+		} else refs.set(key, {
+			n: text,
+			l: row + 1,
+			in: where,
+			c: called ? 1 : 0,
+			x: 1
+		});
+	}
+	const clean = withoutComments(source);
+	const lineAt = (i) => clean.slice(0, i).split("\n").length;
+	const hints = [...beanHints];
+	for (const m of clean.matchAll(/"([^"\n]*?(\/api\/[A-Za-z0-9_\-/:.{}]+))[^"\n]*"/g)) hints.push({
+		k: "http",
+		v: m[2].replace(/\{[^}]*\}/g, ":p").replace(/\/+$/, ""),
+		l: lineAt(m.index ?? 0)
+	});
+	sqlHints(clean, hints, lineAt);
+	return {
+		symbols,
+		imports,
+		refs: [...refs.values()].slice(0, 600),
+		schemas,
+		enums,
+		hints: [...dedupeHints(hints).slice(0, 200), ...envHints(clean, lineAt)]
+	};
+}
 var STOP = new Set("the and for with from this that not are was were has have had but its into out all any can will would should could may must use used using via per get set new old true false null undefined async await void string number boolean unknown self def none str int float bool src lib index test tests const let var function export import type interface class return else then when what which who how why also only just like make made more most some such than them they there these those very each other over same where while about after again before being both does doing down during few further here itself once own too until upon".split(" "));
 /** Splits code and prose into lowercase words: camelCase, snake_case and paths all become words. */
 function words(text) {
@@ -20810,8 +21798,44 @@ function makeResolver(root, files) {
 		} catch {}
 	}
 	aliases.sort((a, b) => b.dir.length - a.dir.length);
+	const javaRoots = /* @__PURE__ */ new Set();
+	const javaDirs = /* @__PURE__ */ new Map();
+	for (const f of [...files].sort()) {
+		if (!f.endsWith(".java") || SKIP$2.test(`/${f}`)) continue;
+		const d = path.posix.dirname(f);
+		javaDirs.set(d, [...javaDirs.get(d) ?? [], f]);
+		const segs = f.split("/");
+		const at = segs.indexOf("java");
+		javaRoots.add(at >= 0 && at < segs.length - 1 ? segs.slice(0, at + 1).join("/") : "");
+	}
+	const roots = [...javaRoots].sort((a, b) => b.length - a.length);
+	const rust = makeRustResolver(root, files);
 	return (from, spec, lang) => {
 		const dir = path.posix.dirname(from);
+		if (lang === "rust") return rust(from, spec);
+		if (lang === "java") {
+			const ordered = [...roots.filter((r) => !r || from.startsWith(`${r}/`)), ...roots.filter((r) => r && !from.startsWith(`${r}/`))];
+			const at = (root, rel) => root ? `${root}/${rel}` : rel;
+			const segs = spec.split(".");
+			for (let n = segs.length; n > 0 && n >= segs.length - 2; n--) {
+				const rel = `${segs.slice(0, n).join("/")}.java`;
+				for (const r of ordered) if (files.has(at(r, rel))) return { file: at(r, rel) };
+			}
+			for (const r of ordered) {
+				const d = at(r, segs.join("/"));
+				const inDir = javaDirs.get(d);
+				if (inDir) return {
+					file: null,
+					files: inDir
+				};
+			}
+			const pkgSegs = [...segs];
+			while (pkgSegs.length > 1 && /^[A-Z]/.test(pkgSegs[pkgSegs.length - 1])) pkgSegs.pop();
+			return {
+				file: null,
+				pkg: pkgSegs.join(".")
+			};
+		}
 		if (lang === "python") {
 			const dots = spec.match(/^\.+/)?.[0].length ?? 0;
 			const rest = spec.slice(dots).replace(/\./g, "/");
@@ -20892,7 +21916,9 @@ function loadRuntime() {
 			"typescript",
 			"tsx",
 			"javascript",
-			"python"
+			"python",
+			"rust",
+			"java"
 		]) langs.set(l, await TS.Language.load(path.join(dir, `tree-sitter-${l}.wasm`)));
 		return {
 			Parser: TS.Parser,
@@ -20909,7 +21935,7 @@ async function buildCodeIndex(root) {
 	const mdir = MODEL_DIR;
 	const wanted = repo.files.filter((f) => LANG_OF[path.extname(f)] && !SKIP$2.test(`/${f}`) && !f.endsWith(".d.ts") && !/\.min\.js$/.test(f) && !f.startsWith(`${mdir}/`));
 	const prior = readCodeIndex(root);
-	const old = prior?.extractor === 10 ? prior : null;
+	const old = prior?.extractor === 16 ? prior : null;
 	const files = {};
 	const resolve = makeResolver(root, all);
 	let parsed = 0;
@@ -20934,7 +21960,8 @@ async function buildCodeIndex(root) {
 					spec: i.spec,
 					names: i.names,
 					line: i.line,
-					as: i.as
+					as: i.as,
+					implicit: i.implicit
 				}))
 			};
 			reused++;
@@ -20969,7 +21996,7 @@ async function buildCodeIndex(root) {
 				}
 				try {
 					const tree = parser.parse(source);
-					raw = lang === "python" ? extractPy(tree.rootNode, source) : extractTs(tree.rootNode, source);
+					raw = lang === "python" ? extractPy(tree.rootNode, source) : lang === "rust" ? extractRust(tree.rootNode, source) : lang === "java" ? extractJava(tree.rootNode, source) : extractTs(tree.rootNode, source);
 					tree.delete();
 				} catch {}
 			}
@@ -20987,12 +22014,37 @@ async function buildCodeIndex(root) {
 			lang,
 			mtime: st.mtimeMs,
 			size: st.size,
-			test: TEST_FILE.test(f),
-			imports: entry.imports.filter((i) => !(lang === "python" && i.names.length === 0)).flatMap((i) => {
+			test: isTestFile(f) || lang === "java" && (entry.hints ?? []).some((h) => h.k === "main" && h.v === "@Test"),
+			imports: entry.imports.filter((i) => !((lang === "python" || lang === "java") && i.names.length === 0)).flatMap((i) => {
+				if (lang === "rust") {
+					const r = resolve(f, i.spec, "rust");
+					if (r.file === f) return [];
+					const locals = Object.keys(i.as ?? {});
+					const item = locals.length === 0 && i.names[0] === "*" ? "*" : r.rest?.[0] ?? "*";
+					return [{
+						spec: i.spec,
+						names: [item],
+						line: i.line,
+						as: Object.fromEntries(locals.map((k) => [k, item])),
+						file: r.file,
+						...r.pkg ? { pkg: r.pkg } : {}
+					}];
+				}
+				const { files: pkgFiles, ...resolved } = resolve(f, i.spec, lang === "sql" ? "typescript" : lang);
 				const own = {
 					...i,
-					...resolve(f, i.spec, lang === "sql" ? "typescript" : lang)
+					...resolved
 				};
+				if (lang === "java") {
+					if (i.implicit && !own.file) return [];
+					if (pkgFiles) return pkgFiles.filter((x) => x !== f).map((file) => ({
+						spec: i.spec,
+						names: [],
+						line: i.line,
+						file
+					}));
+					return [own];
+				}
 				if (lang !== "python") return [own];
 				const subs = i.names.filter((n) => n !== "*").map((n) => resolve(f, i.spec.endsWith(".") ? `${i.spec}${n}` : `${i.spec}.${n}`, "python").file);
 				return [own, ...[...new Set(subs)].filter((x) => !!x && x !== own.file).map((file) => ({
@@ -21006,7 +22058,7 @@ async function buildCodeIndex(root) {
 	}
 	const index = {
 		version: 3,
-		extractor: 10,
+		extractor: 16,
 		builtAt: (/* @__PURE__ */ new Date()).toISOString(),
 		files
 	};
@@ -21320,6 +22372,7 @@ function git(root, args) {
 			"core.quotePath=false",
 			...args
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -21867,9 +22920,12 @@ var CODE_LANGS = /* @__PURE__ */ new Set([
 	"mjs",
 	"cjs",
 	"py",
+	"rs",
 	"javascript",
 	"typescript",
-	"python"
+	"python",
+	"rust",
+	"java"
 ]);
 var EXT = [
 	"",
@@ -21880,12 +22936,13 @@ var EXT = [
 	".mjs",
 	".cjs",
 	".py",
+	".rs",
 	"/index.ts",
 	"/index.tsx",
 	"/index.js",
 	"/index.mjs"
 ];
-var FILE_TOKEN = /[\w@.\-/]+\.(?:[cm]?[jt]sx?|py)\b/g;
+var FILE_TOKEN = /[\w@.\-/]+\.(?:[cm]?[jt]sx?|py|rs)\b/g;
 /** Framework and tooling conventions: files run by a framework or a tool, not imported. */
 var CONVENTION_ENTRIES = [
 	"**/routes/**",
@@ -21896,8 +22953,14 @@ var CONVENTION_ENTRIES = [
 	"**/migrations/**",
 	"**/scripts/**",
 	"**/bin/**",
-	"**/{conftest,manage,setup}.py"
+	"**/{conftest,manage,setup}.py",
+	"**/build.rs",
+	"**/{benches,examples}/**/*.rs"
 ];
+/** The repo file that declares the supertype a bean is wired by; undefined when the type comes from a library. */
+function beanSupertype(f, name) {
+	return f.imports.find((i) => i.file && (i.names.includes(name) || i.file.endsWith(`/${name}.java`)))?.file ?? void 0;
+}
 function reach(input) {
 	const { root, files, idx } = input;
 	const known = new Set(Object.keys(idx.files));
@@ -21932,7 +22995,30 @@ function reach(input) {
 		return [...known].filter((f) => inDir(f) && tails.some((t) => f === t || f.endsWith(`/${t}`)));
 	};
 	const tokens = (cmd) => [...[...cmd.matchAll(FILE_TOKEN)].map((m) => m[0]).filter((t) => !t.startsWith("http")), ...[...cmd.matchAll(/\b(?:uvicorn|gunicorn|hypercorn|daphne)\b[^&;|]*?\s([A-Za-z_][\w.]*):[A-Za-z_]\w*/g)].map((m) => `${m[1].replace(/\./g, "/")}.py`)];
-	for (const f of Object.values(idx.files)) if (f.test || TEST_FILE.test(f.path)) mark(f.path, "test");
+	for (const f of Object.values(idx.files)) if (f.test || isTestFile(f.path)) mark(f.path, "test");
+	let javaByName;
+	const javaClass = (name) => {
+		if (!javaByName) {
+			javaByName = /* @__PURE__ */ new Map();
+			for (const f of known) {
+				if (!f.endsWith(".java")) continue;
+				const base = path.posix.basename(f);
+				javaByName.set(base, [...javaByName.get(base) ?? [], f]);
+			}
+		}
+		const tail = `${name.trim().replace(/\./g, "/")}.java`;
+		return (javaByName.get(path.posix.basename(tail)) ?? []).find((f) => f === tail || f.endsWith(`/${tail}`)) ?? null;
+	};
+	for (const reg of files.filter((f) => /(^|\/)META-INF\/services\/[^/]+$/.test(f) || /(^|\/)aop\.xml$/.test(f))) {
+		let text = "";
+		try {
+			text = fs.readFileSync(path.join(root, reg), "utf8");
+		} catch {
+			continue;
+		}
+		const names = reg.endsWith(".xml") ? [...text.matchAll(/<(?:aspect|concrete-aspect)\b[^>]*\bname="([\w.$]+)"/g)].map((m) => m[1]) : text.split("\n").map((l) => l.replace(/#.*/, "").trim()).filter((l) => /^[\w.$]+$/.test(l));
+		for (const n of names) mark(javaClass(n), `registered in ${reg}`);
+	}
 	for (const pj of files.filter((f) => /(^|\/)package\.json$/.test(f) && !f.includes("node_modules/"))) {
 		let pkg;
 		try {
@@ -21957,6 +23043,17 @@ function reach(input) {
 			walk(pkg.exports);
 		}
 	}
+	for (const cj of files.filter((f) => /(^|\/)Cargo\.toml$/.test(f) && !/(^|\/)(target|vendor|node_modules)\//.test(f))) {
+		let info;
+		try {
+			info = readCargo(fs.readFileSync(path.join(root, cj), "utf8"));
+		} catch {
+			continue;
+		}
+		const dir = path.posix.dirname(cj);
+		for (const p of info.paths) mark(resolveIn(dir, p), `target in ${cj}`);
+		if (info.name && (info.publish || info.external)) mark(resolveIn(dir, info.libPath ?? "src/lib.rs"), `library of crate ${info.name}`);
+	}
 	for (const s of input.compose) {
 		if (!s.command) continue;
 		for (const t of tokens(s.command)) for (const f of resolveSuffix(s.context, t)) mark(f, `container "${s.name}" in ${s.file}`);
@@ -21973,7 +23070,7 @@ function reach(input) {
 		for (const m of text.matchAll(/<script[^>]*\bsrc=["']([^"']+)["']/g)) mark(resolveIn(dir, m[1].replace(/^\//, "")), `script in ${html}`);
 	}
 	for (const f of Object.values(idx.files)) for (const h of f.hints ?? []) {
-		if (h.k === "main") mark(f.path, "runs as a script (__main__)");
+		if (h.k === "main") mark(f.path, h.v === "__main__" ? "runs as a script (__main__)" : h.v === "main" ? "a program (fn main)" : h.v === "main()" ? "has a main method" : `started by the framework (${h.v})`);
 		if (h.k !== "entry") continue;
 		const dir = path.posix.dirname(f.path);
 		if (/[*{]/.test(h.v)) {
@@ -21985,13 +23082,35 @@ function reach(input) {
 	const listed = input.entryGlobs.length ? (0, import_picomatch.default)(input.entryGlobs, { dot: true }) : null;
 	for (const f of known) if (listed?.(f)) mark(f, "listed as an entry in the model");
 	else if (conv(f)) mark(f, "framework or tooling convention");
+	for (const f of Object.values(idx.files)) for (const h of f.hints ?? []) {
+		if (h.k !== "bean" || beanSupertype(f, h.v)) continue;
+		mark(f.path, `wired by the framework as a ${h.v} (a library type)`);
+	}
 	const reachable = /* @__PURE__ */ new Set();
-	const queue = [...entries.keys()];
-	while (queue.length) {
-		const f = queue.pop();
-		if (reachable.has(f)) continue;
-		reachable.add(f);
-		for (const i of idx.files[f]?.imports ?? []) if (i.file && !reachable.has(i.file)) queue.push(i.file);
+	const walk = (from) => {
+		const queue = [...from];
+		while (queue.length) {
+			const f = queue.pop();
+			if (reachable.has(f)) continue;
+			reachable.add(f);
+			for (const i of idx.files[f]?.imports ?? []) if (i.file && !reachable.has(i.file)) queue.push(i.file);
+		}
+	};
+	walk(entries.keys());
+	for (let grew = true; grew;) {
+		grew = false;
+		for (const f of Object.values(idx.files)) {
+			if (reachable.has(f.path)) continue;
+			for (const h of f.hints ?? []) {
+				if (h.k !== "bean") continue;
+				const sup = beanSupertype(f, h.v);
+				if (!sup || !reachable.has(sup)) continue;
+				mark(f.path, `wired by the framework as a ${h.v} (${sup})`);
+				walk([f.path]);
+				grew = true;
+				break;
+			}
+		}
 	}
 	return {
 		entries,
@@ -23725,7 +24844,7 @@ function compile$1(root, opts = {}) {
 		for (const f of Object.values(cidx.files)) for (const i of f.imports) if (i.file) importers.set(i.file, [...importers.get(i.file) ?? [], f.path]);
 		const testsOf = (file) => {
 			const out = /* @__PURE__ */ new Set();
-			for (const u of importers.get(file) ?? []) if (cidx.files[u]?.test || TEST_FILE.test(u)) out.add(u);
+			for (const u of importers.get(file) ?? []) if (cidx.files[u]?.test || isTestFile(u)) out.add(u);
 			else if (/(^|\/)index\.[cm]?[jt]sx?$/.test(u)) {
 				for (const v of importers.get(u) ?? []) if (cidx.files[v]?.test) out.add(v);
 			}
@@ -24046,8 +25165,8 @@ function compile$1(root, opts = {}) {
 				"-E",
 				"\\[req [^] ]+\\]"
 			]) : null;
-			let text = (found ?? "").split("\n").filter((l) => TEST_FILE.test(l.slice(0, l.indexOf(":")))).join("\n");
-			if (found === null) for (const f of repo.files.filter((x) => TEST_FILE.test(x))) try {
+			let text = (found ?? "").split("\n").filter((l) => isTestFile(l.slice(0, l.indexOf(":")))).join("\n");
+			if (found === null) for (const f of repo.files.filter((x) => isTestFile(x))) try {
 				text += fs.readFileSync(path.join(root, f), "utf8");
 			} catch {}
 			for (const m of text.matchAll(/\[req ([^\]\s]+)\]/g)) {
@@ -24554,7 +25673,7 @@ function islands(g, ref) {
 		out.push("", `${id}${marked ? " (marked unused)" : ""}`);
 		for (const d of files) out.push(`  ${d.path} (${d.lines} lines)`);
 	}
-	out.push("", "Entry points: package scripts and bins, container commands, HTML script tags, Temporal workflowsPath, framework conventions, tests, and `entry:` in the model.");
+	out.push("", "Entry points: package scripts and bins, Cargo targets, container commands, HTML script tags, Temporal workflowsPath, framework conventions, tests, and `entry:` in the model.");
 	out.push("A file started by hand belongs in `entry:` on its node. Dead code you keep goes in a node with `unused: true` (drawn grey, no links); otherwise delete it.");
 	return out.join("\n");
 }
@@ -25421,6 +26540,7 @@ function newSinceRun(now, then) {
 */
 async function problemsAt(root, ref) {
 	const run = (args) => execFileSync("git", args, {
+		windowsHide: true,
 		cwd: root,
 		encoding: "utf8",
 		stdio: [
@@ -25591,6 +26711,7 @@ function modelAt(root, ref) {
 			"--",
 			MODEL_DIR
 		], {
+			windowsHide: true,
 			cwd: root,
 			stdio: [
 				"ignore",
@@ -25604,6 +26725,7 @@ function modelAt(root, ref) {
 			"-C",
 			dir
 		], {
+			windowsHide: true,
 			input: tar,
 			stdio: [
 				"pipe",
@@ -25630,6 +26752,7 @@ function diffModel(root, ref) {
 			"--quiet",
 			`${ref}^{commit}`
 		], {
+			windowsHide: true,
 			cwd: root,
 			stdio: "ignore"
 		});
@@ -26217,6 +27340,7 @@ function startViewer(root) {
 			"--idle",
 			String(30)
 		], {
+			windowsHide: true,
 			cwd: root,
 			detached: true,
 			stdio: "ignore"
@@ -26240,6 +27364,7 @@ function openBrowser(url) {
 	]] : ["xdg-open", [url]];
 	try {
 		spawn(cmd, args, {
+			windowsHide: true,
 			detached: true,
 			stdio: "ignore"
 		}).unref();
@@ -27286,7 +28411,7 @@ function contextText(g, idx, root, task, opt = {}) {
 */
 var CODE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|astro|py|go|rs|rb|java|kt|scala|swift|m|mm|c|h|cc|cpp|hpp|cs|php|ex|exs|dart|lua|sql|proto|graphql|gql|prisma|tf|sh|bash)$/i;
 /** A test by its file name, wherever it sits. */
-var TEST_NAME = /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$|_test\.(py|go)$|(^|\/)conftest\.py$/;
+var TEST_NAME = /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$|_tests?\.(py|go|rs)$|(^|\/)tests\.rs$|(^|\/)conftest\.py$/;
 /** The same built-in skips the coverage check uses: build output and generated files. The model folder is added per repo. */
 var BUILTIN = [
 	"**/node_modules/**",
@@ -27498,7 +28623,7 @@ function writeGate(root, input) {
 	const written = root;
 	root = onDisk(root);
 	const rel = path.relative(root, abs).replace(/\\/g, "/");
-	if (!rel || rel.startsWith("..")) return null;
+	if (outsideRepo(rel)) return null;
 	const mdir = MODEL_DIR;
 	const before = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, "utf8") : "";
 	const after = resultOf(root, before, input);
@@ -27778,7 +28903,7 @@ function removalGate(root, paths, doing, own) {
 			const lost = weakened(name, fs.readFileSync(file, "utf8"), "");
 			if (lost.length) ask ??= weakenAsk(name, lost, `${doing} ${name}, which weakens`);
 		}
-		if (rels(p).startsWith("..")) continue;
+		if (rels(p) !== "." && outsideRepo(rels(p))) continue;
 		const ownership = (own ?? (() => readOwnership(root)))();
 		if (!ownership.on || !ownership.nodes.some((n) => n.protect)) continue;
 		const rel = rels(p);
@@ -27837,6 +28962,15 @@ function shellWords(text) {
 	return text.match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+(?:"(?:[^"\\]|\\.)*"|'[^']*')?/g) ?? [];
 }
 var unquote = (w) => w.replace(/^(['"])(.*)\1$/, "$2");
+/**
+* Whether a path relative to the repo root points outside it: up and out, or onto another drive, where
+* Windows gives back an absolute path ("C:/Users/…" from a repo on G:) instead of one that starts with "..".
+*/
+function outsideRepo(rel) {
+	return !rel || rel.startsWith("..") || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
+}
+/** A "cd" target the shell computes at run time ("$TMP/x", "`mktemp -d`"): the gate cannot know where it lands. */
+var unknownDir = (w) => /[$`]/.test(w);
 /** A path as the shell reads it from `dir`: "~" is the home folder, not a folder here. Null for another user's home. */
 function shellPath(dir, w) {
 	if (w === "~" || w.startsWith("~/")) return path.join(os.homedir(), w.slice(1));
@@ -27921,11 +29055,13 @@ function shellTargets(command, cwd) {
 		if (!words.length) continue;
 		const bare = words.map(unquote);
 		if (bare[0] === "cd" && bare[1]) {
-			dir = shellPath(dir, bare[1]) ?? dir;
+			dir = unknownDir(bare[1]) ? null : shellPath(dir ?? cwd, bare[1]) ?? dir;
 			continue;
 		}
 		const add = (w) => {
-			const p = w && !/[$*?`]/.test(w) && w !== "/dev/null" ? shellPath(dir, w) : null;
+			if (!w || /[$*?`]/.test(w) || w === "/dev/null") return;
+			if (dir === null && !path.isAbsolute(w) && !w.startsWith("~")) return;
+			const p = shellPath(dir ?? cwd, w);
 			if (p) out.push(p);
 		};
 		for (let i = 0; i < words.length; i++) {
@@ -27939,10 +29075,10 @@ function shellTargets(command, cwd) {
 		if (cmd === "touch" || cmd === "tee" || cmd === "sponge") args.forEach(add);
 		else if (cmd === "dd") bare.filter((a) => a.startsWith("of=")).forEach((a) => add(unquote(a.slice(3))));
 		else if ((cmd === "sed" || cmd === "perl" || cmd === "yq" || cmd === "truncate") && (cmd === "truncate" || bare.some((a) => /^-[A-Za-z]*i/.test(a) || a === "--in-place" || a === "--inplace"))) {
-			for (const a of bare.slice(1)) if (a && !a.startsWith("-") && fs.existsSync(path.resolve(dir, a)) && fs.statSync(path.resolve(dir, a)).isFile()) add(a);
+			for (const a of bare.slice(1)) if (a && !a.startsWith("-") && fs.existsSync(path.resolve(dir ?? cwd, a)) && fs.statSync(path.resolve(dir ?? cwd, a)).isFile()) add(a);
 		} else if ((cmd === "cp" || cmd === "mv" || cmd === "install" || cmd === "ln") && args.length >= 2) {
 			const dest = args[args.length - 1];
-			const destAbs = shellPath(dir, dest);
+			const destAbs = shellPath(dir ?? cwd, dest);
 			if (dest.endsWith("/") || !!destAbs && fs.existsSync(destAbs) && fs.statSync(destAbs).isDirectory()) for (const src of args.slice(0, -1)) add(path.join(dest, path.basename(src)));
 			else add(dest);
 		}
@@ -28045,6 +29181,7 @@ function bashGate(root, command, cwd = root) {
 	if (/\b(?:git\s+)?rm\b/.test(command) && modelFile.test(command)) ask(`This command deletes part of the architecture model under ${mdir}/, with the boundaries, auth and requirements it carries.`);
 	for (const target of shellTargets(command, cwd).map(here)) {
 		const rel = path.relative(root, target).replace(/\\/g, "/");
+		if (outsideRepo(rel)) continue;
 		if (rel.startsWith(`${mdir}/`) && GUARD_FILE.test(rel.slice(mdir.length + 1)) || SETTINGS_FILE.test(rel)) return {
 			decision: "deny",
 			reason: `This command writes ${rel} from the shell, where the gate cannot see what it adds or takes away. Make the edit with the file tools (Edit or Write) instead${/\/nodes\//.test(rel) ? "; \"armature rename\" moves or renames a node" : ""}.`
@@ -28559,6 +29696,7 @@ function copyDir(from, to) {
 	let count = 0;
 	fs.mkdirSync(to, { recursive: true });
 	for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+		if (e.name.startsWith(".")) continue;
 		const src = path.join(from, e.name);
 		const dst = path.join(to, e.name);
 		if (e.isDirectory()) count += copyDir(src, dst);
@@ -28628,6 +29766,7 @@ function parseMarketplace(text, ref) {
 			"get-url",
 			"origin"
 		], {
+			windowsHide: true,
 			cwd: PKG_ROOT,
 			encoding: "utf8",
 			stdio: [
@@ -29101,7 +30240,10 @@ function claudeBin$1() {
 		"/usr/local/bin/claude"
 	]) if (fs.existsSync(p)) return p;
 	try {
-		return execFileSync("which", ["claude"], { encoding: "utf8" }).trim() || null;
+		return execFileSync("which", ["claude"], {
+			windowsHide: true,
+			encoding: "utf8"
+		}).trim() || null;
 	} catch {
 		return null;
 	}
@@ -29115,8 +30257,12 @@ function prepare(root, variant, cliBin) {
 		"--no-hardlinks",
 		root,
 		dir
-	], { stdio: "ignore" });
+	], {
+		windowsHide: true,
+		stdio: "ignore"
+	});
 	const head = execFileSync("git", ["rev-parse", "HEAD"], {
+		windowsHide: true,
 		cwd: root,
 		encoding: "utf8"
 	}).trim();
@@ -29125,6 +30271,7 @@ function prepare(root, variant, cliBin) {
 		"--quiet",
 		head
 	], {
+		windowsHide: true,
 		cwd: dir,
 		stdio: "ignore"
 	});
@@ -29138,7 +30285,10 @@ function prepare(root, variant, cliBin) {
 			"install",
 			"--root",
 			dir
-		], { stdio: "ignore" });
+		], {
+			windowsHide: true,
+			stdio: "ignore"
+		});
 	} else fs.rmSync(path.join(dir, MODEL_DIR), {
 		recursive: true,
 		force: true
@@ -29162,6 +30312,7 @@ function runClaude(bin, cwd, task) {
 	];
 	return new Promise((resolve) => {
 		const child = spawn(bin, args, {
+			windowsHide: true,
 			cwd,
 			stdio: [
 				"ignore",
@@ -29235,6 +30386,7 @@ async function evalAgent(root, tasksFile, cliBin, log) {
 			let ok = null;
 			if (t.check) try {
 				execFileSync("sh", ["-c", t.check], {
+					windowsHide: true,
 					cwd: dir,
 					stdio: "ignore",
 					timeout: 9e5
@@ -29282,7 +30434,10 @@ function claudeBin() {
 		"/opt/homebrew/bin/claude",
 		"/usr/local/bin/claude"
 	]) if (fs.existsSync(p)) return p;
-	const r = spawnSync("which", ["claude"], { encoding: "utf8" });
+	const r = spawnSync("which", ["claude"], {
+		windowsHide: true,
+		encoding: "utf8"
+	});
 	return r.status === 0 ? r.stdout.trim() : null;
 }
 /** Which files would be summarised: not tests, not tiny, not already summarised at their current content. */
@@ -29315,6 +30470,7 @@ function summarize(root, idx, plan, log) {
 			"--model",
 			process.env.ARMATURE_SUMMARY_MODEL ?? "haiku"
 		], {
+			windowsHide: true,
 			input: prompt,
 			encoding: "utf8",
 			maxBuffer: 67108864,

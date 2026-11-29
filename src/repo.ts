@@ -11,7 +11,7 @@ const SKIP_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', '.t
 export function git(root: string, args: string[]): string | null {
   try {
     // Without quotePath=false git prints non-ASCII paths quoted and escaped, and they match no file.
-    return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
+    return execFileSync('git', ['-c', 'core.quotePath=false', ...args], { windowsHide: true, cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 64 * 1024 * 1024 });
   } catch {
     return null;
   }
@@ -260,6 +260,7 @@ export function readPullRequests(root: string, cacheDir: string): PrInfo[] {
   let prs: PrInfo[] = [];
   try {
     const out = execFileSync('gh', ['pr', 'list', '--state', 'all', '--limit', '150', '--json', 'number,title,url,headRefName,state,createdAt,mergedAt,author,files'], {
+      windowsHide: true,
       cwd: root,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'ignore'],

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { ActivityItem, Change, Coverage, Edge, GNode, Graph, Interface, Problem, Requirement, Shape } from '../../src/types.ts';
 import { GROUP_TITLE, WARNING_INFO, awaitingApproval } from '../../src/types.ts';
 import { ReviewPanel, WAIT_LABEL, type ApproveFn } from './Review.tsx';
-import type { Index, View } from './view.ts';
+import { opens, type Index, type View } from './view.ts';
 import { DocsBlock, Library } from './Docs.tsx';
 import type { Lens, Selection } from './App.tsx';
 
@@ -631,7 +631,7 @@ function NodePanel(p: Props & { n: GNode; shapes: Map<string, Shape> }) {
         </div>
       )}
       <div className="btnrow">
-        {n.children.length > 0 && <button className="btn primary" onClick={() => p.toggle(n.id)}>{p.expanded.has(n.id) ? 'Collapse' : `Expand here (${n.children.length} inside)`}</button>}
+        {opens(n) && <button className="btn primary" onClick={() => p.toggle(n.id)}>{p.expanded.has(n.id) ? 'Collapse' : n.children.length > 0 ? `Expand here (${n.children.length} inside)` : `List its files here (${n.fileList!.length})`}</button>}
         {n.children.length > 0 && <button className="btn" onClick={() => p.open(n.id)}>Open as its own view</button>}
         {onScreen?.ghost && <button className="btn" onClick={() => p.goTo(n.id)}>Go to its view</button>}
       </div>

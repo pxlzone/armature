@@ -23,7 +23,7 @@ requirements:
 
 What you get:
 
-- **A diagram.** `armature view` draws the model as a zoomable map, down to the files: a part with code opens like a group and shows its files and the imports between them. Also: planned work dashed, flows you can play step by step, and lenses for data, tests, documents, activity and code.
+- **A diagram.** `armature view` draws the model as a zoomable map, down to the files: a part with code opens like a group onto a scrolling list of its files, as folders that open and close; pointing at a file marks the ones it imports and the ones that import it. Also: planned work dashed, flows you can play step by step, and lenses for data, tests, documents, activity and code.
 - **Context for agents.** A digest of the system at the start of every session, `armature context "<task>"` for the parts, files, rules and tests a task touches, and an MCP server with the same answers.
 - **A planning gate.** New work starts as a change in the model. Claude Code hooks send back plans and new files that go around it, approving a change stays with a person, and the approval records what was approved.
 - **Checks.** `armature check`, locally and in CI, says where the model and the code disagree, in both directions: tables, routes and imports the model does not declare, interfaces the model declares and the code does not have, stale data shapes, files no part owns or two parts claim, boundaries that are crossed, dead code, and documents that name something that no longer exists. Where it could not look, it says so.
@@ -179,7 +179,7 @@ writes one self-contained HTML file with the model embedded. It needs no server.
 armature index
 ```
 
-parses the source files (TypeScript, TSX, JavaScript, Python) and records each file's top-level symbols and imports. It takes a couple of seconds for a thousand files and well under a second after that, because unchanged files are skipped. The session-start hook and `armature view` refresh it automatically.
+parses the source files (TypeScript, TSX, JavaScript, Python, Rust, Java) and records each file's top-level symbols and imports. For Java it also records the public methods of each class, same-package classes used without an import line, and the fields of records and Lombok data classes. Dead-code analysis knows the usual Java entry points: test classes, `main` methods, Spring controllers, configuration, scheduled jobs and listeners, and components wired through an interface. It takes a couple of seconds for a thousand files and well under a second after that, because unchanged files are skipped. The session-start hook and `armature view` refresh it automatically.
 
 ```bash
 armature map billing
@@ -214,7 +214,7 @@ The MCP tools `context`, `search`, `callers`, `tests_for`, `drift`, `path`, `tra
 
 ## Keeping the model honest
 
-**What is not checked is said to be unchecked.** The code index reads TypeScript, JavaScript, Python and SQL, and recognises a fixed set of things in them (routes registered on an app or router, Temporal queues, Drizzle and Supabase table access, SQL text, `/api/` paths). Every interface and link carries what it found: seen, not seen, or not checked. `armature drift` ends with the nodes it could not read, so a node in Go or one that uses another ORM is never taken for clean.
+**What is not checked is said to be unchecked.** The code index reads TypeScript, JavaScript, Python, Rust, Java and SQL, and recognises a fixed set of things in them (routes registered on an app or router, Temporal queues, Drizzle, Supabase and Diesel table access, SQL text, `/api/` paths). Every interface and link carries what it found: seen, not seen, or not checked. `armature drift` ends with the nodes it could not read, so a node in Go or one that uses another ORM is never taken for clean.
 
 **Reviewing a pull request.**
 

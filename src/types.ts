@@ -248,8 +248,8 @@ export interface GFile {
 }
 
 export interface GNode {
-  /** Set by the viewer on the blocks it draws for a node's files. `more` stands for that many files not drawn one by one. */
-  file?: GFile & { more?: number };
+  /** Set by the viewer: the node's files, listed inside it when it is opened. */
+  fileList?: GFile[];
   id: string;
   name: string;
   kind: NodeKind;
@@ -447,7 +447,7 @@ export interface Shape {
   stale: boolean;
   bound: boolean; // source resolves and hash is confirmed
   /** Set when the fields were read from code (the model's own field list is then only a fallback). */
-  fromCode?: 'drizzle' | 'zod' | 'pydantic' | 'sql' | 'ts';
+  fromCode?: 'drizzle' | 'zod' | 'pydantic' | 'rust' | 'sql' | 'ts' | 'java';
   /** Field names that differ between the model file and the code. */
   drift?: { onlyModel: string[]; onlyCode: string[] };
   file: string;
