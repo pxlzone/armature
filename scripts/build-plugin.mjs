@@ -24,7 +24,8 @@ run('npx', ['vite', 'build', '--config', 'viewer/vite.config.ts', '--logLevel', 
 const copy = (from, to = from) => {
   const dst = path.join(out, to);
   fs.mkdirSync(path.dirname(dst), { recursive: true });
-  fs.cpSync(path.join(root, from), dst, { recursive: true });
+  // No dotfiles: a .DS_Store in skills/ is the machine's, not the plugin's.
+  fs.cpSync(path.join(root, from), dst, { recursive: true, filter: (src) => !path.basename(src).startsWith('.') });
 };
 copy('viewer/dist/index.html');
 copy('schemas/armature.schema.json');
@@ -44,7 +45,7 @@ fs.chmodSync(path.join(out, 'bin', 'armature.mjs'), 0o755);
 
 // 2. tree-sitter is loaded from disk at run time; vendor only the runtime and the grammars we parse.
 const ts = 'node_modules/@vscode/tree-sitter-wasm';
-for (const f of ['package.json', 'LICENSE', 'wasm/tree-sitter.js', 'wasm/tree-sitter.wasm', ...['typescript', 'tsx', 'javascript', 'python'].map((l) => `wasm/tree-sitter-${l}.wasm`)]) {
+for (const f of ['package.json', 'LICENSE', 'wasm/tree-sitter.js', 'wasm/tree-sitter.wasm', ...['typescript', 'tsx', 'javascript', 'python', 'rust', 'java'].map((l) => `wasm/tree-sitter-${l}.wasm`)]) {
   copy(`${ts}/${f}`, `node_modules/@vscode/tree-sitter-wasm/${f}`);
 }
 

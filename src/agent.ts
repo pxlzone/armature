@@ -464,6 +464,7 @@ function copyDir(from: string, to: string): number {
   let count = 0;
   fs.mkdirSync(to, { recursive: true });
   for (const e of fs.readdirSync(from, { withFileTypes: true })) {
+    if (e.name.startsWith('.')) continue; // .DS_Store and the like are the machine's, not the skill's
     const src = path.join(from, e.name);
     const dst = path.join(to, e.name);
     if (e.isDirectory()) count += copyDir(src, dst);
