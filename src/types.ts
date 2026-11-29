@@ -248,8 +248,8 @@ export interface GFile {
 }
 
 export interface GNode {
-  /** Set by the viewer on the blocks it draws for a node's files. `more` stands for that many files not drawn one by one. */
-  file?: GFile & { more?: number };
+  /** Set by the viewer: the node's files, listed inside it when it is opened. */
+  fileList?: GFile[];
   id: string;
   name: string;
   kind: NodeKind;

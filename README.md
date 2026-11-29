@@ -23,7 +23,7 @@ requirements:
 
 What you get:
 
-- **A diagram.** `armature view` draws the model as a zoomable map, down to the files: a part with code opens like a group and shows its files and the imports between them. Also: planned work dashed, flows you can play step by step, and lenses for data, tests, documents, activity and code.
+- **A diagram.** `armature view` draws the model as a zoomable map, down to the files: a part with code opens like a group onto a scrolling list of its files, as folders that open and close; pointing at a file marks the ones it imports and the ones that import it. Also: planned work dashed, flows you can play step by step, and lenses for data, tests, documents, activity and code.
 - **Context for agents.** A digest of the system at the start of every session, `armature context "<task>"` for the parts, files, rules and tests a task touches, and an MCP server with the same answers.
 - **A planning gate.** New work starts as a change in the model. Claude Code hooks send back plans and new files that go around it, approving a change stays with a person, and the approval records what was approved.
 - **Checks.** `armature check`, locally and in CI, says where the model and the code disagree, in both directions: tables, routes and imports the model does not declare, interfaces the model declares and the code does not have, stale data shapes, files no part owns or two parts claim, boundaries that are crossed, dead code, and documents that name something that no longer exists. Where it could not look, it says so.
