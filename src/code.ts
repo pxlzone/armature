@@ -98,7 +98,7 @@ export interface CodeFile {
 }
 
 /** Bump when extraction changes, so unchanged files are parsed again with the new rules. */
-export const EXTRACTOR = 15;
+export const EXTRACTOR = 16;
 
 export interface CodeIndex {
   version: 3;
@@ -1495,17 +1495,25 @@ function extractJava(root: any, source: string): Raw {
   // Classes of the same package need no import line. Each name used that is not declared here, imported, or
   // a type parameter is taken as one; the resolver drops the ones no file matches.
   const own = new Set(symbols.filter((s) => !s.name.includes('.')).map((s) => s.name));
+  // A nested type hides a class of the same name in the package, so its name is not a use of that class.
+  const nested = new Set<string>();
+  for (const t of root.descendantsOfType([...JAVA_TYPES])) {
+    const n = t.childForFieldName('name')?.text;
+    if (n) nested.add(n);
+  }
   const used = new Map<string, number>();
   for (const id of root.descendantsOfType(['type_identifier', 'identifier'])) {
     const text: string = id.text;
-    if (!/^[A-Z][A-Za-z0-9_]*$/.test(text) || text.length < 2 || own.has(text) || explicit.has(text) || used.has(text)) continue;
+    if (!/^[A-Z][A-Za-z0-9_]*$/.test(text) || text.length < 2 || own.has(text) || nested.has(text) || explicit.has(text) || used.has(text)) continue;
     if (id.type === 'identifier') {
-      // An identifier counts only where a class name can stand: before a dot (X.of(), X.CONST) or before :: (X::new).
+      // An identifier counts only where a class name can stand: before a dot (X.of(), X.CONST), before :: (X::new),
+      // or as an annotation (@X).
       const p = id.parent;
       const isStatic =
         (p?.type === 'method_invocation' && p.childForFieldName('object')?.id === id.id) ||
         (p?.type === 'field_access' && p.childForFieldName('object')?.id === id.id) ||
-        (p?.type === 'method_reference' && p.namedChildren[0]?.id === id.id);
+        (p?.type === 'method_reference' && p.namedChildren[0]?.id === id.id) ||
+        ((p?.type === 'marker_annotation' || p?.type === 'annotation') && p.childForFieldName('name')?.id === id.id);
       if (!isStatic) continue;
     }
     if (id.parent?.type === 'type_parameter') continue;
@@ -1651,10 +1659,11 @@ function makeResolver(root: string, files: Set<string>): Resolver {
   // Java source roots: the folder a package path hangs from. Maven and Gradle put it at src/<set>/java;
   // anything else is taken from the first segment named java, or the folder above the first package segment.
   const javaRoots = new Set<string>();
-  const javaDirs = new Set<string>();
-  for (const f of files) {
+  const javaDirs = new Map<string, string[]>();
+  for (const f of [...files].sort()) {
     if (!f.endsWith('.java') || SKIP.test(`/${f}`)) continue;
-    javaDirs.add(path.posix.dirname(f));
+    const d = path.posix.dirname(f);
+    javaDirs.set(d, [...(javaDirs.get(d) ?? []), f]);
     const segs = f.split('/');
     const at = segs.indexOf('java');
     javaRoots.add(at >= 0 && at < segs.length - 1 ? segs.slice(0, at + 1).join('/') : '');
@@ -1677,7 +1686,8 @@ function makeResolver(root: string, files: Set<string>): Resolver {
       }
       for (const r of ordered) {
         const d = at(r, segs.join('/'));
-        if (javaDirs.has(d)) return { file: null, files: [...files].filter((f) => f.endsWith('.java') && path.posix.dirname(f) === d).sort() };
+        const inDir = javaDirs.get(d);
+        if (inDir) return { file: null, files: inDir };
       }
       const pkgSegs = [...segs];
       while (pkgSegs.length > 1 && /^[A-Z]/.test(pkgSegs[pkgSegs.length - 1])) pkgSegs.pop();

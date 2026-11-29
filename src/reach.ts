@@ -91,10 +91,18 @@ export function reach(input: ReachInput): ReachResult {
   for (const f of Object.values(idx.files)) if (f.test || isTestFile(f.path)) mark(f.path, 'test');
 
   // 1b. Java classes a framework loads by name: ServiceLoader registrations (META-INF/services) and AspectJ aspects (aop.xml).
+  let javaByName: Map<string, string[]> | undefined;
   const javaClass = (name: string): string | null => {
+    if (!javaByName) {
+      javaByName = new Map();
+      for (const f of known) {
+        if (!f.endsWith('.java')) continue;
+        const base = path.posix.basename(f);
+        javaByName.set(base, [...(javaByName.get(base) ?? []), f]);
+      }
+    }
     const tail = `${name.trim().replace(/\./g, '/')}.java`;
-    for (const f of known) if (f === tail || f.endsWith(`/${tail}`)) return f;
-    return null;
+    return (javaByName.get(path.posix.basename(tail)) ?? []).find((f) => f === tail || f.endsWith(`/${tail}`)) ?? null;
   };
   for (const reg of files.filter((f) => /(^|\/)META-INF\/services\/[^/]+$/.test(f) || /(^|\/)aop\.xml$/.test(f))) {
     let text = '';
