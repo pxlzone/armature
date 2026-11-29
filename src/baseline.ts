@@ -75,7 +75,7 @@ export function newSinceRun(now: Problem[], then: Problem[]): Problem[] {
  * Test reports under the cache folder are copied across, so both sides read the same ones.
  */
 export async function problemsAt(root: string, ref: string): Promise<Problem[] | null | string> {
-  const run = (args: string[]): string => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  const run = (args: string[]): string => execFileSync('git', args, { windowsHide: true, cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
   let commit: string;
   let prefix: string;
   try {

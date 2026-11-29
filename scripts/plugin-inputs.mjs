@@ -12,7 +12,7 @@ export function pluginInputsHash(root) {
   // Only files git tracks: a stray .DS_Store or an editor's swap file is not a change to the source.
   let files;
   try {
-    files = execFileSync('git', ['ls-files', '-z', '--', ...INPUTS], { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    files = execFileSync('git', ['ls-files', '-z', '--', ...INPUTS], { windowsHide: true, cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
       .split('\0')
       .filter((f) => f && fs.existsSync(path.join(root, f)))
       .sort();

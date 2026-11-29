@@ -19596,6 +19596,7 @@ function git$1(root, args) {
 			"core.quotePath=false",
 			...args
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -19854,6 +19855,7 @@ function readPullRequests(root, cacheDir) {
 			"--json",
 			"number,title,url,headRefName,state,createdAt,mergedAt,author,files"
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -22370,6 +22372,7 @@ function git(root, args) {
 			"core.quotePath=false",
 			...args
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -26537,6 +26540,7 @@ function newSinceRun(now, then) {
 */
 async function problemsAt(root, ref) {
 	const run = (args) => execFileSync("git", args, {
+		windowsHide: true,
 		cwd: root,
 		encoding: "utf8",
 		stdio: [
@@ -26707,6 +26711,7 @@ function modelAt(root, ref) {
 			"--",
 			MODEL_DIR
 		], {
+			windowsHide: true,
 			cwd: root,
 			stdio: [
 				"ignore",
@@ -26720,6 +26725,7 @@ function modelAt(root, ref) {
 			"-C",
 			dir
 		], {
+			windowsHide: true,
 			input: tar,
 			stdio: [
 				"pipe",
@@ -26746,6 +26752,7 @@ function diffModel(root, ref) {
 			"--quiet",
 			`${ref}^{commit}`
 		], {
+			windowsHide: true,
 			cwd: root,
 			stdio: "ignore"
 		});
@@ -27333,6 +27340,7 @@ function startViewer(root) {
 			"--idle",
 			String(30)
 		], {
+			windowsHide: true,
 			cwd: root,
 			detached: true,
 			stdio: "ignore"
@@ -27356,6 +27364,7 @@ function openBrowser(url) {
 	]] : ["xdg-open", [url]];
 	try {
 		spawn(cmd, args, {
+			windowsHide: true,
 			detached: true,
 			stdio: "ignore"
 		}).unref();
@@ -28614,7 +28623,7 @@ function writeGate(root, input) {
 	const written = root;
 	root = onDisk(root);
 	const rel = path.relative(root, abs).replace(/\\/g, "/");
-	if (!rel || rel.startsWith("..")) return null;
+	if (outsideRepo(rel)) return null;
 	const mdir = MODEL_DIR;
 	const before = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, "utf8") : "";
 	const after = resultOf(root, before, input);
@@ -28894,7 +28903,7 @@ function removalGate(root, paths, doing, own) {
 			const lost = weakened(name, fs.readFileSync(file, "utf8"), "");
 			if (lost.length) ask ??= weakenAsk(name, lost, `${doing} ${name}, which weakens`);
 		}
-		if (rels(p).startsWith("..")) continue;
+		if (rels(p) !== "." && outsideRepo(rels(p))) continue;
 		const ownership = (own ?? (() => readOwnership(root)))();
 		if (!ownership.on || !ownership.nodes.some((n) => n.protect)) continue;
 		const rel = rels(p);
@@ -28953,6 +28962,15 @@ function shellWords(text) {
 	return text.match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+(?:"(?:[^"\\]|\\.)*"|'[^']*')?/g) ?? [];
 }
 var unquote = (w) => w.replace(/^(['"])(.*)\1$/, "$2");
+/**
+* Whether a path relative to the repo root points outside it: up and out, or onto another drive, where
+* Windows gives back an absolute path ("C:/Users/…" from a repo on G:) instead of one that starts with "..".
+*/
+function outsideRepo(rel) {
+	return !rel || rel.startsWith("..") || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
+}
+/** A "cd" target the shell computes at run time ("$TMP/x", "`mktemp -d`"): the gate cannot know where it lands. */
+var unknownDir = (w) => /[$`]/.test(w);
 /** A path as the shell reads it from `dir`: "~" is the home folder, not a folder here. Null for another user's home. */
 function shellPath(dir, w) {
 	if (w === "~" || w.startsWith("~/")) return path.join(os.homedir(), w.slice(1));
@@ -29037,11 +29055,13 @@ function shellTargets(command, cwd) {
 		if (!words.length) continue;
 		const bare = words.map(unquote);
 		if (bare[0] === "cd" && bare[1]) {
-			dir = shellPath(dir, bare[1]) ?? dir;
+			dir = unknownDir(bare[1]) ? null : shellPath(dir ?? cwd, bare[1]) ?? dir;
 			continue;
 		}
 		const add = (w) => {
-			const p = w && !/[$*?`]/.test(w) && w !== "/dev/null" ? shellPath(dir, w) : null;
+			if (!w || /[$*?`]/.test(w) || w === "/dev/null") return;
+			if (dir === null && !path.isAbsolute(w) && !w.startsWith("~")) return;
+			const p = shellPath(dir ?? cwd, w);
 			if (p) out.push(p);
 		};
 		for (let i = 0; i < words.length; i++) {
@@ -29055,10 +29075,10 @@ function shellTargets(command, cwd) {
 		if (cmd === "touch" || cmd === "tee" || cmd === "sponge") args.forEach(add);
 		else if (cmd === "dd") bare.filter((a) => a.startsWith("of=")).forEach((a) => add(unquote(a.slice(3))));
 		else if ((cmd === "sed" || cmd === "perl" || cmd === "yq" || cmd === "truncate") && (cmd === "truncate" || bare.some((a) => /^-[A-Za-z]*i/.test(a) || a === "--in-place" || a === "--inplace"))) {
-			for (const a of bare.slice(1)) if (a && !a.startsWith("-") && fs.existsSync(path.resolve(dir, a)) && fs.statSync(path.resolve(dir, a)).isFile()) add(a);
+			for (const a of bare.slice(1)) if (a && !a.startsWith("-") && fs.existsSync(path.resolve(dir ?? cwd, a)) && fs.statSync(path.resolve(dir ?? cwd, a)).isFile()) add(a);
 		} else if ((cmd === "cp" || cmd === "mv" || cmd === "install" || cmd === "ln") && args.length >= 2) {
 			const dest = args[args.length - 1];
-			const destAbs = shellPath(dir, dest);
+			const destAbs = shellPath(dir ?? cwd, dest);
 			if (dest.endsWith("/") || !!destAbs && fs.existsSync(destAbs) && fs.statSync(destAbs).isDirectory()) for (const src of args.slice(0, -1)) add(path.join(dest, path.basename(src)));
 			else add(dest);
 		}
@@ -29161,6 +29181,7 @@ function bashGate(root, command, cwd = root) {
 	if (/\b(?:git\s+)?rm\b/.test(command) && modelFile.test(command)) ask(`This command deletes part of the architecture model under ${mdir}/, with the boundaries, auth and requirements it carries.`);
 	for (const target of shellTargets(command, cwd).map(here)) {
 		const rel = path.relative(root, target).replace(/\\/g, "/");
+		if (outsideRepo(rel)) continue;
 		if (rel.startsWith(`${mdir}/`) && GUARD_FILE.test(rel.slice(mdir.length + 1)) || SETTINGS_FILE.test(rel)) return {
 			decision: "deny",
 			reason: `This command writes ${rel} from the shell, where the gate cannot see what it adds or takes away. Make the edit with the file tools (Edit or Write) instead${/\/nodes\//.test(rel) ? "; \"armature rename\" moves or renames a node" : ""}.`
@@ -29745,6 +29766,7 @@ function parseMarketplace(text, ref) {
 			"get-url",
 			"origin"
 		], {
+			windowsHide: true,
 			cwd: PKG_ROOT,
 			encoding: "utf8",
 			stdio: [
@@ -30218,7 +30240,10 @@ function claudeBin$1() {
 		"/usr/local/bin/claude"
 	]) if (fs.existsSync(p)) return p;
 	try {
-		return execFileSync("which", ["claude"], { encoding: "utf8" }).trim() || null;
+		return execFileSync("which", ["claude"], {
+			windowsHide: true,
+			encoding: "utf8"
+		}).trim() || null;
 	} catch {
 		return null;
 	}
@@ -30232,8 +30257,12 @@ function prepare(root, variant, cliBin) {
 		"--no-hardlinks",
 		root,
 		dir
-	], { stdio: "ignore" });
+	], {
+		windowsHide: true,
+		stdio: "ignore"
+	});
 	const head = execFileSync("git", ["rev-parse", "HEAD"], {
+		windowsHide: true,
 		cwd: root,
 		encoding: "utf8"
 	}).trim();
@@ -30242,6 +30271,7 @@ function prepare(root, variant, cliBin) {
 		"--quiet",
 		head
 	], {
+		windowsHide: true,
 		cwd: dir,
 		stdio: "ignore"
 	});
@@ -30255,7 +30285,10 @@ function prepare(root, variant, cliBin) {
 			"install",
 			"--root",
 			dir
-		], { stdio: "ignore" });
+		], {
+			windowsHide: true,
+			stdio: "ignore"
+		});
 	} else fs.rmSync(path.join(dir, MODEL_DIR), {
 		recursive: true,
 		force: true
@@ -30279,6 +30312,7 @@ function runClaude(bin, cwd, task) {
 	];
 	return new Promise((resolve) => {
 		const child = spawn(bin, args, {
+			windowsHide: true,
 			cwd,
 			stdio: [
 				"ignore",
@@ -30352,6 +30386,7 @@ async function evalAgent(root, tasksFile, cliBin, log) {
 			let ok = null;
 			if (t.check) try {
 				execFileSync("sh", ["-c", t.check], {
+					windowsHide: true,
 					cwd: dir,
 					stdio: "ignore",
 					timeout: 9e5
@@ -30399,7 +30434,10 @@ function claudeBin() {
 		"/opt/homebrew/bin/claude",
 		"/usr/local/bin/claude"
 	]) if (fs.existsSync(p)) return p;
-	const r = spawnSync("which", ["claude"], { encoding: "utf8" });
+	const r = spawnSync("which", ["claude"], {
+		windowsHide: true,
+		encoding: "utf8"
+	});
 	return r.status === 0 ? r.stdout.trim() : null;
 }
 /** Which files would be summarised: not tests, not tiny, not already summarised at their current content. */
@@ -30432,6 +30470,7 @@ function summarize(root, idx, plan, log) {
 			"--model",
 			process.env.ARMATURE_SUMMARY_MODEL ?? "haiku"
 		], {
+			windowsHide: true,
 			input: prompt,
 			encoding: "utf8",
 			maxBuffer: 67108864,

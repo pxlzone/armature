@@ -70,8 +70,8 @@ function isolate(from: string, name: string): string {
 function modelAt(root: string, ref: string): Graph | null {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'armature-diff-'));
   try {
-    const tar = execFileSync('git', ['archive', '--format=tar', ref, '--', MODEL_DIR], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
-    execFileSync('tar', ['-x', '-C', dir], { input: tar, stdio: ['pipe', 'ignore', 'ignore'] });
+    const tar = execFileSync('git', ['archive', '--format=tar', ref, '--', MODEL_DIR], { windowsHide: true, cwd: root, stdio: ['ignore', 'pipe', 'ignore'], maxBuffer: 256 * 1024 * 1024 });
+    execFileSync('tar', ['-x', '-C', dir], { windowsHide: true, input: tar, stdio: ['pipe', 'ignore', 'ignore'] });
     return fs.existsSync(path.join(dir, MODEL_DIR, 'system.yaml')) ? compile(dir) : null;
   } catch {
     return null; // the ref has no model folder
@@ -83,7 +83,7 @@ function modelAt(root: string, ref: string): Graph | null {
 /** The declared model now against the declared model at `ref` (a commit, a branch, a tag). */
 export function diffModel(root: string, ref: string): ModelDiff | string {
   try {
-    execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { cwd: root, stdio: 'ignore' });
+    execFileSync('git', ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`], { windowsHide: true, cwd: root, stdio: 'ignore' });
   } catch {
     return `"${ref}" is not a commit, branch or tag in this repo.`;
   }
