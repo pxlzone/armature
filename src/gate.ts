@@ -658,7 +658,19 @@ const unknownDir = (w: string): boolean => /[$`]/.test(w);
 function shellPath(dir: string, w: string): string | null {
   if (w === '~' || w.startsWith('~/')) return path.join(os.homedir(), w.slice(1));
   if (w.startsWith('~')) return null;
-  return path.resolve(dir, w);
+  return path.resolve(dir, fromMsys(w));
+}
+
+/**
+ * A drive path as Git Bash, MSYS2 and Cygwin write it on Windows ("/g/work/repo", "/cygdrive/g/work/repo"),
+ * spelled as Windows does ("G:/work/repo"). Without this, Node reads "/g/work/repo" as a folder "g" on the
+ * current drive, so a "cd" into the repo by that path looks like leaving it, and what is written next goes
+ * past the gate. Other paths, and every path on other systems, are returned as they are.
+ */
+export function fromMsys(w: string, platform: NodeJS.Platform = process.platform): string {
+  if (platform !== 'win32') return w;
+  const m = /^(?:\/cygdrive)?\/([A-Za-z])(\/.*)?$/.exec(w);
+  return m ? `${m[1].toUpperCase()}:${m[2] ?? '/'}` : w;
 }
 
 /**
