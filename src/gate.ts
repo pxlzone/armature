@@ -18,7 +18,7 @@ import { type Guards, noGuards, optOut, tagGuard, weakenedBetween } from './secu
  */
 export const CODE_FILE = /\.(ts|tsx|mts|cts|js|jsx|mjs|cjs|vue|svelte|astro|py|go|rs|rb|java|kt|scala|swift|m|mm|c|h|cc|cpp|hpp|cs|php|ex|exs|dart|lua|sql|proto|graphql|gql|prisma|tf|sh|bash)$/i;
 /** A test by its file name, wherever it sits. */
-const TEST_NAME = /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$|_test\.(py|go)$|(^|\/)conftest\.py$/;
+const TEST_NAME = /(\.|_)(test|spec)\.[cm]?[jt]sx?$|(^|\/)test_[^/]+\.py$|_tests?\.(py|go|rs)$|(^|\/)tests\.rs$|(^|\/)conftest\.py$/;
 /** The same built-in skips the coverage check uses: build output and generated files. The model folder is added per repo. */
 const BUILTIN = ['**/node_modules/**', '**/dist/**', '**/build/**', '**/.next/**', '**/generated/**', '**/*.gen.*'];
 /**
