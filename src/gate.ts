@@ -253,7 +253,7 @@ export function writeGate(root: string, input: WriteInput): GateDecision | null 
   const written = root;
   root = onDisk(root);
   const rel = path.relative(root, abs).replace(/\\/g, '/');
-  if (!rel || rel.startsWith('..')) return null;
+  if (outsideRepo(rel)) return null;
 
   const mdir = MODEL_DIR;
   const before = fs.existsSync(abs) && fs.statSync(abs).isFile() ? fs.readFileSync(abs, 'utf8') : '';
@@ -577,7 +577,7 @@ function removalGate(root: string, paths: string[], doing: string, own?: () => O
       if (lost.length) ask ??= weakenAsk(name, lost, `${doing} ${name}, which weakens`);
     }
     // Files of a protected node: the path itself, what a folder holds, or what a pattern matches.
-    if (rels(p).startsWith('..')) continue;
+    if (rels(p) !== '.' && outsideRepo(rels(p))) continue;
     const ownership = (own ?? (() => readOwnership(root)))();
     if (!ownership.on || !ownership.nodes.some((n) => n.protect)) continue;
     const rel = rels(p);
@@ -642,6 +642,17 @@ function shellWords(text: string): string[] {
 }
 
 const unquote = (w: string): string => w.replace(/^(['"])(.*)\1$/, '$2');
+
+/**
+ * Whether a path relative to the repo root points outside it: up and out, or onto another drive, where
+ * Windows gives back an absolute path ("C:/Users/…" from a repo on G:) instead of one that starts with "..".
+ */
+export function outsideRepo(rel: string): boolean {
+  return !rel || rel.startsWith('..') || path.isAbsolute(rel) || /^[A-Za-z]:/.test(rel);
+}
+
+/** A "cd" target the shell computes at run time ("$TMP/x", "`mktemp -d`"): the gate cannot know where it lands. */
+const unknownDir = (w: string): boolean => /[$`]/.test(w);
 
 /** A path as the shell reads it from `dir`: "~" is the home folder, not a folder here. Null for another user's home. */
 function shellPath(dir: string, w: string): string | null {
@@ -729,18 +740,21 @@ export function shellTargets(command: string, cwd: string): string[] {
   // Heredoc bodies are file content, not commands.
   const text = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n[\s\S]*?\n[ \t]*\2[ \t]*(?=\n|$)/g, '$3');
   const out: string[] = [];
-  let dir = cwd;
+  // Null after a "cd" to a folder only known at run time: relative paths are then not read as the repo's.
+  let dir: string | null = cwd;
   // ">|" is a redirect, not a pipe.
   for (const part of text.split(/&&|\|\||;|\n|(?<!>)\|/)) {
     const words = shellWords(part.trim());
     if (!words.length) continue;
     const bare = words.map(unquote);
     if (bare[0] === 'cd' && bare[1]) {
-      dir = shellPath(dir, bare[1]) ?? dir;
+      dir = unknownDir(bare[1]) ? null : shellPath(dir ?? cwd, bare[1]) ?? dir;
       continue;
     }
     const add = (w: string | undefined): void => {
-      const p = w && !/[$*?`]/.test(w) && w !== '/dev/null' ? shellPath(dir, w) : null;
+      if (!w || /[$*?`]/.test(w) || w === '/dev/null') return;
+      if (dir === null && !path.isAbsolute(w) && !w.startsWith('~')) return;
+      const p = shellPath(dir ?? cwd, w);
       if (p) out.push(p);
     };
     // Redirects: "> file", ">> file", ">file".
@@ -756,11 +770,11 @@ export function shellTargets(command: string, cwd: string): string[] {
     else if (cmd === 'dd') bare.filter((a) => a.startsWith('of=')).forEach((a) => add(unquote(a.slice(3))));
     // In-place editors: every argument that names a file is a target.
     else if ((cmd === 'sed' || cmd === 'perl' || cmd === 'yq' || cmd === 'truncate') && (cmd === 'truncate' || bare.some((a) => /^-[A-Za-z]*i/.test(a) || a === '--in-place' || a === '--inplace'))) {
-      for (const a of bare.slice(1)) if (a && !a.startsWith('-') && fs.existsSync(path.resolve(dir, a)) && fs.statSync(path.resolve(dir, a)).isFile()) add(a);
+      for (const a of bare.slice(1)) if (a && !a.startsWith('-') && fs.existsSync(path.resolve(dir ?? cwd, a)) && fs.statSync(path.resolve(dir ?? cwd, a)).isFile()) add(a);
     }
     else if ((cmd === 'cp' || cmd === 'mv' || cmd === 'install' || cmd === 'ln') && args.length >= 2) {
       const dest = args[args.length - 1];
-      const destAbs = shellPath(dir, dest);
+      const destAbs = shellPath(dir ?? cwd, dest);
       const isDir = dest.endsWith('/') || (!!destAbs && fs.existsSync(destAbs) && fs.statSync(destAbs).isDirectory());
       if (isDir) for (const src of args.slice(0, -1)) add(path.join(dest, path.basename(src)));
       else add(dest);
@@ -884,6 +898,8 @@ export function bashGate(root: string, command: string, cwd: string = root): Gat
   }
   for (const target of shellTargets(command, cwd).map(here)) {
     const rel = path.relative(root, target).replace(/\\/g, '/');
+    // Files outside the repo (a temp folder, another drive) are not the model's business.
+    if (outsideRepo(rel)) continue;
     // Files that carry guards are written with the file tools, new or not: a write from the shell hides
     // what it adds and what it takes away, and a new settings file can switch the hooks off.
     if ((rel.startsWith(`${mdir}/`) && GUARD_FILE.test(rel.slice(mdir.length + 1))) || SETTINGS_FILE.test(rel)) {
