@@ -179,7 +179,7 @@ writes one self-contained HTML file with the model embedded. It needs no server.
 armature index
 ```
 
-parses the source files (TypeScript, TSX, JavaScript, Python, Java) and records each file's top-level symbols and imports. For Java it also records the public methods of each class, same-package classes used without an import line, and the fields of records and Lombok data classes. Dead-code analysis knows the usual Java entry points: test classes, `main` methods, Spring controllers, configuration, scheduled jobs and listeners, and components wired through an interface. It takes a couple of seconds for a thousand files and well under a second after that, because unchanged files are skipped. The session-start hook and `armature view` refresh it automatically.
+parses the source files (TypeScript, TSX, JavaScript, Python, Rust, Java) and records each file's top-level symbols and imports. For Java it also records the public methods of each class, same-package classes used without an import line, and the fields of records and Lombok data classes. Dead-code analysis knows the usual Java entry points: test classes, `main` methods, Spring controllers, configuration, scheduled jobs and listeners, and components wired through an interface. It takes a couple of seconds for a thousand files and well under a second after that, because unchanged files are skipped. The session-start hook and `armature view` refresh it automatically.
 
 ```bash
 armature map billing
@@ -214,7 +214,7 @@ The MCP tools `context`, `search`, `callers`, `tests_for`, `drift`, `path`, `tra
 
 ## Keeping the model honest
 
-**What is not checked is said to be unchecked.** The code index reads TypeScript, JavaScript, Python, Java and SQL, and recognises a fixed set of things in them (routes registered on an app or router, Temporal queues, Drizzle and Supabase table access, SQL text, `/api/` paths). Every interface and link carries what it found: seen, not seen, or not checked. `armature drift` ends with the nodes it could not read, so a node in Go or one that uses another ORM is never taken for clean.
+**What is not checked is said to be unchecked.** The code index reads TypeScript, JavaScript, Python, Rust, Java and SQL, and recognises a fixed set of things in them (routes registered on an app or router, Temporal queues, Drizzle, Supabase and Diesel table access, SQL text, `/api/` paths). Every interface and link carries what it found: seen, not seen, or not checked. `armature drift` ends with the nodes it could not read, so a node in Go or one that uses another ORM is never taken for clean.
 
 **Reviewing a pull request.**
 
@@ -344,7 +344,7 @@ The skills describe how to plan. The gate makes sure it happens. It runs as Clau
 | sets a change to `approved` that has security errors | refuses; otherwise the question put to you lists the entry points, outgoing sensitive data and secrets the change adds |
 | edits, moves or deletes a file of a node with `protect: true` | refuses unless an approved change adds or modifies the node |
 | removes a guard (`never:`, `auth:`, `only:`, `protect`, a tag on a field, a security requirement, a data policy), changes an `auth:`, adds a name to an `only:` list, an `ignore:` or allowed destination, leaves a protected file unowned, or takes the hooks out of the Claude Code settings | asks you, listing what is lost. `armature diff` lists the same under "Guards removed" for the reviewer. Removing another requirement or adding an `accept:` entry is not asked about; `armature diff` still lists it. Nor is dropping a `protect` or `client` that the node around it already sets |
-| runs a shell command that would do any of the above | does the same: it reads redirects, `tee`, `touch`, `cp`, `mv`, `rm`, in-place `sed`, writes to change files and deletions of model files, and refuses writing a model or settings file from the shell |
+| runs a shell command that would do any of the above | does the same: it reads redirects, `tee`, `touch`, `cp`, `mv`, `rm`, in-place `sed`, writes that could approve a change (setting its state, replacing the file, writing the approval record) and deletions of model files, and refuses writing a model or settings file from the shell |
 
 You approve a change by confirming the agent's edit, or yourself:
 

@@ -190,7 +190,7 @@ export function islands(g: Graph, ref?: string): string {
     out.push('', `${id}${marked ? ' (marked unused)' : ''}`);
     for (const d of files) out.push(`  ${d.path} (${d.lines} lines)`);
   }
-  out.push('', 'Entry points: package scripts and bins, container commands, HTML script tags, Temporal workflowsPath, framework conventions, tests, and `entry:` in the model.');
+  out.push('', 'Entry points: package scripts and bins, Cargo targets, container commands, HTML script tags, Temporal workflowsPath, framework conventions, tests, and `entry:` in the model.');
   out.push('A file started by hand belongs in `entry:` on its node. Dead code you keep goes in a node with `unused: true` (drawn grey, no links); otherwise delete it.');
   return out.join('\n');
 }

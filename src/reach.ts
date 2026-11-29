@@ -1,17 +1,17 @@
 // Which code files are alive: reached through imports from an entry point. Entry points are what
 // the outside world starts: package scripts and bins, container commands, HTML script tags,
-// framework conventions, files Temporal loads by path, tests, and anything the model lists.
+// Cargo targets, framework conventions, files Temporal loads by path, tests, and anything the model lists.
 // A code file nothing reaches is dead, and the model has to say so (an unused node) or explain it.
 import fs from 'node:fs';
 import path from 'node:path';
 import picomatch from 'picomatch';
 import type { CodeIndex } from './code.js';
-import { isTestFile } from './code.js';
+import { isTestFile, readCargo } from './code.js';
 import type { ComposeService } from './deploy.js';
 
-const CODE_LANGS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'javascript', 'typescript', 'python', 'java']);
-const EXT = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '/index.ts', '/index.tsx', '/index.js', '/index.mjs'];
-const FILE_TOKEN = /[\w@.\-/]+\.(?:[cm]?[jt]sx?|py)\b/g;
+const CODE_LANGS = new Set(['ts', 'tsx', 'js', 'jsx', 'mjs', 'cjs', 'py', 'rs', 'javascript', 'typescript', 'python', 'rust', 'java']);
+const EXT = ['', '.ts', '.tsx', '.js', '.jsx', '.mjs', '.cjs', '.py', '.rs', '/index.ts', '/index.tsx', '/index.js', '/index.mjs'];
+const FILE_TOKEN = /[\w@.\-/]+\.(?:[cm]?[jt]sx?|py|rs)\b/g;
 
 /** Framework and tooling conventions: files run by a framework or a tool, not imported. */
 export const CONVENTION_ENTRIES = [
@@ -24,6 +24,8 @@ export const CONVENTION_ENTRIES = [
   '**/scripts/**',
   '**/bin/**',
   '**/{conftest,manage,setup}.py',
+  '**/build.rs', // Cargo build script
+  '**/{benches,examples}/**/*.rs', // Cargo builds each as a program of its own
 ];
 
 export interface ReachResult {
@@ -134,6 +136,21 @@ export function reach(input: ReachInput): ReachResult {
     }
   }
 
+  // 2b. Cargo.toml: the targets it names, and the library of a crate others can depend on.
+  for (const cj of files.filter((f) => /(^|\/)Cargo\.toml$/.test(f) && !/(^|\/)(target|vendor|node_modules)\//.test(f))) {
+    let info: ReturnType<typeof readCargo>;
+    try {
+      info = readCargo(fs.readFileSync(path.join(root, cj), 'utf8'));
+    } catch {
+      continue;
+    }
+    const dir = path.posix.dirname(cj);
+    for (const p of info.paths) mark(resolveIn(dir, p), `target in ${cj}`);
+    // Like a private package: a crate marked publish = false is reached through the crates that use it,
+    // unless something outside Rust loads it (cdylib, staticlib) or the compiler does (proc-macro).
+    if (info.name && (info.publish || info.external)) mark(resolveIn(dir, info.libPath ?? 'src/lib.rs'), `library of crate ${info.name}`);
+  }
+
   // 3. Containers: compose command and entrypoint, and the CMD of the Dockerfile they build.
   for (const s of input.compose) {
     if (!s.command) continue;
@@ -155,10 +172,10 @@ export function reach(input: ReachInput): ReachResult {
     for (const m of text.matchAll(/<script[^>]*\bsrc=["']([^"']+)["']/g)) mark(resolveIn(dir, m[1].replace(/^\//, '')), `script in ${html}`);
   }
 
-  // 5. Files loaded by path at run time (workflowsPath, import.meta.glob), and Python scripts.
+  // 5. Files loaded by path at run time (workflowsPath, import.meta.glob), Python scripts and Rust programs.
   for (const f of Object.values(idx.files)) {
     for (const h of f.hints ?? []) {
-      if (h.k === 'main') mark(f.path, h.v === '__main__' ? 'runs as a script (__main__)' : h.v === 'main()' ? 'has a main method' : `started by the framework (${h.v})`);
+      if (h.k === 'main') mark(f.path, h.v === '__main__' ? 'runs as a script (__main__)' : h.v === 'main' ? 'a program (fn main)' : h.v === 'main()' ? 'has a main method' : `started by the framework (${h.v})`);
       if (h.k !== 'entry') continue;
       const dir = path.posix.dirname(f.path);
       if (/[*{]/.test(h.v)) {
