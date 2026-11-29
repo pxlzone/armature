@@ -455,6 +455,23 @@ a.live-follow:hover { border-color: var(--accent); color: var(--accent); }
 .plus { color: var(--ok); fill: var(--ok); }
 .minus { color: var(--red); fill: var(--red); }
 .far .n-file { display: none; }
+.fl-path { font-family: var(--mono); font-size: 10px; fill: var(--ink-3); }
+.fl-rule { stroke: var(--line); stroke-width: 1; }
+.fl-row { cursor: pointer; }
+.fl-row rect { fill: transparent; }
+.fl-row:hover rect, .fl-row.hot rect { fill: color-mix(in srgb, var(--ink) 7%, transparent); }
+.fl-row.rel rect { fill: var(--accent-bg); }
+.fl-name { font-family: var(--mono); font-size: 11px; fill: var(--ink); }
+.fl-row.dir .fl-name { font-weight: 600; }
+.fl-row.edited .fl-name { fill: var(--accent); font-weight: 700; }
+.fl-icon, .fl-chev { color: var(--ink-3); }
+.fl-row.edited .fl-icon { color: var(--accent); }
+.fl-chev { transition: transform 120ms var(--ease); }
+.fl-size { font-family: var(--mono); font-size: 9.5px; fill: var(--ink-3); }
+.fl-size.on { fill: var(--accent); font-weight: 700; }
+.fl-now { fill: var(--accent); }
+.fl-thumb { fill: var(--ink-3); opacity: 0.45; pointer-events: none; }
+.far .flist { display: none; }
 .diffview { position: absolute; inset: 0; z-index: 7; background: var(--panel); display: flex; flex-direction: column; min-width: 0; animation: rise 160ms var(--ease-in) backwards; }
 .diff-head { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--line); }
 .diff-title { flex: 1; min-width: 0; display: flex; flex-direction: column; }

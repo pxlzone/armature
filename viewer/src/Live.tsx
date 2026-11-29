@@ -2,12 +2,9 @@
 // in, the task it was given, the change it works on and the parts it has touched.
 import { useEffect, useRef, useState } from 'react';
 import type { Graph, Live, LiveFile, LiveSession, LiveStep } from '../../src/types.ts';
-import { fileId, visibleFor, type Index } from './view.ts';
+import { visibleFor, type Index } from './view.ts';
 
 export type LiveMark = 'now' | 'touched';
-
-/** Where a file shows on the map: its own block when the map has one, else the node that owns it. */
-const spotOf = (ix: Index, node: string, path?: string): string => (path && ix.nodes.has(fileId(node, path)) ? fileId(node, path) : node);
 
 /** Which blocks on the map carry a mark: the one a working session is in, and the ones a session edited. */
 export function liveMarks(live: Live | null, ix: Index, focus: string | null, expanded: Set<string>): Map<string, LiveMark> {
@@ -16,25 +13,25 @@ export function liveMarks(live: Live | null, ix: Index, focus: string | null, ex
     for (const n of s.nodes) {
       for (const f of n.files) {
         if (!f.edits) continue;
-        const at = visibleFor(ix, spotOf(ix, n.id, f.path), focus, expanded);
+        const at = visibleFor(ix, n.id, focus, expanded);
         if (at && !marks.has(at)) marks.set(at, 'touched');
       }
     }
   }
-  const now = liveNode(live, ix);
+  const now = liveNode(live);
   const at = now ? visibleFor(ix, now, focus, expanded) : null;
   if (at) marks.set(at, 'now');
   return marks;
 }
 
-/** The files sessions edited, by the block on the map that shows them: the file itself, its node, or the closed group around it. */
+/** The files sessions edited, by the block on the map that shows them: their node, or the closed group around it. */
 export function liveFiles(live: Live | null, ix: Index, focus: string | null, expanded: Set<string>): Map<string, LiveFile[]> {
   const out = new Map<string, LiveFile[]>();
   for (const s of live?.sessions ?? []) {
     for (const n of s.nodes) {
       for (const f of n.files) {
         if (!f.edits) continue;
-        const at = visibleFor(ix, spotOf(ix, n.id, f.path), focus, expanded);
+        const at = visibleFor(ix, n.id, focus, expanded);
         if (!at) continue;
         const list = out.get(at) ?? [];
         const had = list.find((x) => x.path === f.path);
@@ -47,14 +44,9 @@ export function liveFiles(live: Live | null, ix: Index, focus: string | null, ex
   return out;
 }
 
-/** Every place a session edited: the block of each edited file, or its node. The session view opens the groups around them. */
-export function editedSpots(live: Live | null, ix: Index): string[] {
-  return [...new Set((live?.sessions ?? []).flatMap((s) => s.nodes.flatMap((n) => n.files.filter((f) => f.edits > 0).map((f) => spotOf(ix, n.id, f.path)))))];
-}
-
-/** The paths of every file a session edited. */
-export function editedPaths(live: Live | null): string[] {
-  return [...new Set((live?.sessions ?? []).flatMap((s) => s.nodes.flatMap((n) => n.files.filter((f) => f.edits > 0).map((f) => f.path))))].sort();
+/** Every node a session edited. The session view opens them, and the groups around them. */
+export function editedSpots(live: Live | null): string[] {
+  return [...new Set((live?.sessions ?? []).flatMap((s) => s.nodes.filter((n) => n.files.some((f) => f.edits > 0)).map((n) => n.id)))];
 }
 
 /** "+12 −3" for a file, or "new, 40 lines". Empty when git was not asked or says nothing. */
@@ -64,11 +56,15 @@ export function sizeOf(f: LiveFile): string {
   return `+${f.added} −${f.removed ?? 0}`;
 }
 
-/** Where the busiest working session is: the block of the file it is in, or its part. */
-export function liveNode(live: Live | null, ix?: Index): string | null {
+/** Where the busiest working session is: its part. */
+export function liveNode(live: Live | null): string | null {
+  return live?.sessions.find((x) => x.working && x.part)?.part ?? null;
+}
+
+/** The file the busiest working session is in, when it is one of its part's. */
+export function livePath(live: Live | null): string | null {
   const s = live?.sessions.find((x) => x.working && x.part);
-  if (!s?.part) return null;
-  return ix && s.now?.node === s.part ? spotOf(ix, s.part, s.now.file) : s.part;
+  return s?.now && s.now.node === s.part ? s.now.file ?? null : null;
 }
 
 function ago(iso: string): string {

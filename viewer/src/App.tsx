@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Edge, Graph, GNode, Live, LiveFile, Shape } from '../../src/types.ts';
 import { pendingChanges, type ApproveFn } from './Review.tsx';
-import { buildView, dataDirection, indexGraph, isInside, pathOf, visibleFor, withFiles, HEADER, HUB_H, HUB_W, TILE, type VEdge, type View, type VNode } from './view.ts';
+import { buildView, dataDirection, indexGraph, isInside, opens, pathOf, visibleFor, withFiles, HEADER, HUB_H, HUB_W, TILE, type VEdge, type View, type VNode } from './view.ts';
 import { Panel } from './Panel.tsx';
 import { colorOf, iconOf } from './icons.tsx';
 import { Reader, docsFor } from './Docs.tsx';
-import { DiffView, LiveBar, SessionSheet, SessionTop, editedPaths, editedSpots, liveFiles, liveMarks, liveNode, sizeOf } from './Live.tsx';
+import { DiffView, LiveBar, SessionSheet, SessionTop, editedSpots, liveFiles, livePath, liveMarks, liveNode, sizeOf } from './Live.tsx';
+import { FileList } from './FileList.tsx';
+import { ROW } from './files.ts';
 import { applyStyle } from './theme.ts';
 import { SettingsButton, SettingsDialog, changedFromDefault, loadSettings, saveSettings, type ViewSettings } from './Settings.tsx';
 
@@ -184,10 +186,11 @@ export function App() {
     };
   }, [load, loadLive, linked.session]);
 
-  // The map draws each part's files inside it. Files a session edited are always among them.
-  const editedKey = editedPaths(live).join('\n');
-  const mapped = useMemo(() => (graph ? withFiles(graph, new Set(editedKey ? editedKey.split('\n') : []), linked.session ? 8 : 14) : null), [graph, editedKey, linked.session]);
-  const ix = useMemo(() => (mapped ? indexGraph(mapped.graph) : null), [mapped]);
+  // A part with code opens onto a list of its files.
+  const mapped = useMemo(() => (graph ? withFiles(graph) : null), [graph]);
+  const ix = useMemo(() => (mapped ? indexGraph(mapped) : null), [mapped]);
+  // How far each open list of files is scrolled, by node.
+  const [scrolls, setScrolls] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (graph) document.title = `${graph.system.name} architecture`;
@@ -234,7 +237,7 @@ export function App() {
     const codeEdges: Edge[] | undefined = lens === 'code'
       ? graph.codeDeps.map((d) => ({ id: `code:${d.from}>${d.to}>${d.via ?? 'import'}`, from: d.from, to: d.to, owner: d.from, verb: 'calls' as const, async: false, shapes: [], returns: [], status: 'built' as const, evidence: 'seen' as const, code: { count: d.count, kind: d.kind, via: d.via ?? 'import' } }))
       : undefined;
-    buildView(mapped?.graph ?? graph, ix, { focus: f, expanded, showLibraries: showLibs, hidePlanned, edges: codeEdges, fileEdges: mapped?.edges, bundle: bundled }).then((v) => {
+    buildView(mapped ?? graph, ix, { focus: f, expanded, showLibraries: showLibs, hidePlanned, edges: codeEdges, bundle: bundled }).then((v) => {
       if (!live) return;
       setView(v);
       setVersion((n) => n + 1);
@@ -288,6 +291,15 @@ export function App() {
       e.preventDefault();
       const rect = el.getBoundingClientRect();
       const pinch = e.ctrlKey || e.metaKey;
+      // Over a list of files that has more rows than fit, the wheel scrolls the list.
+      const list = pinch ? null : (e.target as Element | null)?.closest?.('[data-list]');
+      const max = Number(list?.getAttribute('data-max') ?? 0);
+      if (list && max > 0 && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) {
+        const id = list.getAttribute('data-list') as string;
+        const by = e.deltaMode !== 0 ? e.deltaY * ROW : e.deltaY / Math.max(tfRef.current.k, 0.4);
+        setScrolls((s) => ({ ...s, [id]: Math.min(max, Math.max(0, Math.min(s[id] ?? 0, max) + by)) }));
+        return;
+      }
       const mouseWheel = wheelKind(wheel.current, e, performance.now()) === 'wheel';
       if (pinch || mouseWheel) {
         const factor = Math.exp(-e.deltaY * (pinch ? 0.01 : e.deltaMode !== 0 ? 0.05 : 0.0016));
@@ -529,13 +541,13 @@ export function App() {
       });
     };
     // Close the innermost container that has become too small to read.
-    const small = v.nodes.filter((n) => n.container && n.w * k < 230 && n.h * k < 230).sort((a, b) => b.level - a.level)[0];
+    const small = v.nodes.filter((n) => (n.container || n.list) && n.w * k < 230 && n.h * k < 230).sort((a, b) => b.level - a.level)[0];
     if (small) return act(small, false);
     if (k < 1.7) return;
     let best: VNode | null = null;
     let bestD = 170;
     for (const n of v.nodes) {
-      if (n.container || n.ghost || n.node.children.length === 0) continue;
+      if (n.container || n.list || n.ghost || !opens(n.node)) continue;
       const c = screen(n);
       const d = Math.hypot(c.x - at.x, c.y - at.y);
       if (d < bestD) {
@@ -548,16 +560,17 @@ export function App() {
   }, [tf.k, zoomOpens]);
 
   // Following an agent: the block it is in, or the closed group that holds it, is brought to the middle.
-  // The session view opens the groups around the parts the agent is in or has edited, so the parts themselves are on the map.
-  const livePart = ix ? liveNode(live, ix) : null;
-  const workedParts = ix ? [...(livePart ? [livePart] : []), ...editedSpots(live, ix)].join(' ') : '';
+  // The session view opens the groups around the parts the agent is in or has edited, and the edited parts onto their files.
+  const livePart = liveNode(live);
+  const editedParts = editedSpots(live);
+  const workedParts = ix ? [...(livePart ? [livePart] : []), ...editedParts].join(' ') : '';
   useEffect(() => {
     if (!sessionMode || !workedParts || !ix) return;
-    const chain: string[] = [];
+    const chain: string[] = editedParts.filter((id) => ix.nodes.get(id)?.fileList?.length);
     for (const id of workedParts.split(' ')) for (let p = ix.nodes.get(id)?.parent; p; p = ix.nodes.get(p)?.parent ?? null) chain.push(p);
     setExpanded((prev) => (chain.every((c) => prev.has(c)) ? prev : new Set([...prev, ...chain])));
   }, [sessionMode, workedParts, ix]);
-  const liveAt = ix && followLive ? liveNode(live, ix) : null;
+  const liveAt = ix && followLive ? liveNode(live) : null;
   const liveBlock = ix && liveAt ? visibleFor(ix, liveAt, focus, expanded) : null;
   useEffect(() => {
     const v = liveBlock ? view?.nodes.find((n) => n.id === liveBlock) : undefined;
@@ -640,7 +653,7 @@ export function App() {
 
   const toggle = (id: string, on?: boolean): void => {
     const n = ix.nodes.get(id);
-    if (!n || n.children.length === 0) return;
+    if (!n || !opens(n)) return;
     const v = view?.nodes.find((x) => x.id === id);
     if (v) anchor.current = { id, sx: tf.x + (v.x + v.w / 2) * tf.k, sy: tf.y + (v.y + v.h / 2) * tf.k };
     busy.current = true;
@@ -792,14 +805,10 @@ export function App() {
   const nodeEvents = (v: VNode) => ({
     onClick: (e: React.MouseEvent) => {
       e.stopPropagation();
-      // A file an agent edited opens what changed in it. Any other file stands for the part it belongs to.
-      const f = v.node.file;
-      if (f && worked.get(v.id)?.some((x) => x.path === f.path)) setDiffPath(f.path);
-      else setSel({ type: 'node', id: f ? v.node.parent ?? v.id : v.id });
+      setSel({ type: 'node', id: v.id });
     },
     onDoubleClick: (e: React.MouseEvent) => {
       e.stopPropagation();
-      if (v.node.file) return;
       if (v.ghost) goTo(v.id);
       else toggle(v.id);
     },
@@ -817,7 +826,7 @@ export function App() {
     // Nesting levels alternate between a tinted and a near-white body, so a container never
     // blends into the one around it. Every level has its own solid title bar.
     const odd = v.level % 2 === 1;
-    const body = odd ? `color-mix(in srgb, ${color} 3%, var(--tile))` : `color-mix(in srgb, ${color} ${v.level === 0 ? 8 : 11}%, var(--canvas))`;
+    const body = v.list ? 'var(--tile)' : odd ? `color-mix(in srgb, ${color} 3%, var(--tile))` : `color-mix(in srgb, ${color} ${v.level === 0 ? 8 : 11}%, var(--canvas))`;
     const bar = `color-mix(in srgb, ${color} ${odd ? 16 : 22}%, var(--tile))`;
     const edge = selected ? 'var(--ink)' : hot ? 'var(--accent)' : `color-mix(in srgb, ${color} ${55 + Math.min(v.level, 3) * 10}%, var(--line))`;
     // Zoomed out, the title is drawn larger than its slot so it stays readable.
@@ -839,6 +848,7 @@ export function App() {
               <Icon x={0} y={-11} width={22} height={22} color={color} stroke={1.8} />
               <text className="c-name" x={30} y={1} dominantBaseline="central">{clip(n.name, room)}</text>
             </g>
+            {v.list && hb < 1.25 && <text className="c-role" x={v.w - 44} y={HEADER / 2 + 1} dominantBaseline="central" textAnchor="end">{n.fileList!.length} file{n.fileList!.length === 1 ? '' : 's'}</text>}
             {hb < 1.25 && v.w > 380 && (
               <text className="c-role" x={v.w - 44} y={HEADER / 2 + 1} dominantBaseline="central" textAnchor="end">
                 {clip(`${parents.length ? `in ${parents.join(' › ')} · ` : ''}${n.role}${techOf(n).length ? ` · ${techOf(n).join(', ')}` : ''}`, Math.max(0, Math.floor((v.w - 60 - Math.min(n.name.length, room) * 8.6 - 90) / 6.2)))}
@@ -850,6 +860,22 @@ export function App() {
               <path d="M-4.5 0 H4.5" />
             </g>
           </g>
+          {v.list && (
+            <FileList
+              id={v.id}
+              files={n.fileList!}
+              w={v.w}
+              h={v.h}
+              edited={new Map((worked.get(v.id) ?? []).map((f) => [f.path, f]))}
+              now={marks.get(v.id) === 'now' ? livePath(live) : null}
+              scroll={scrolls[v.id] ?? 0}
+              openDiff={setDiffPath}
+              pick={() => setSel({ type: 'node', id: v.id })}
+            />
+          )}
+          {v.list && n.status === 'verified' && <StatusDot x={v.w - 3} color="var(--ok)" glyph="✓" />}
+          {v.list && n.status === 'failing' && <StatusDot x={v.w - 3} color="var(--red)" glyph="!" />}
+          {v.list && n.status === 'stale' && <StatusDot x={v.w - 3} color="var(--amber)" glyph="≠" />}
           {badge && <g transform={`translate(${v.w / 2} 0) scale(${hb})`}><Badge x={0} y={0} text={badge} /></g>}
           {pendingNodes.includes(v.id) && <g transform={`translate(${v.w / 2} ${v.h}) scale(${hb})`}><Tag x={0} y={0} text="to approve" warn /></g>}
         </g>
@@ -883,20 +909,20 @@ export function App() {
     const w = v.hub ? HUB_W : TILE;
     const h = v.hub ? HUB_H : TILE;
     const badge = badgeFor(n);
-    // A file's second line is its size, or what the agent changed in it.
-    const roleLines = wrap(n.file && files?.[0] ? sizeOf(files[0]) || n.role : n.role, 22, 2);
+    const roleLines = wrap(n.role, 22, 2);
     const tech = techOf(n);
     // In the session view everything the agent has not touched steps back.
     const aside = sessionMode && marks.size > 0 && !marks.has(v.id) && !selected;
     const op = (st === 'retiring' ? 0.45 : 1) * (on ? 1 : DIM) * (v.ghost && !strong && !selected ? 0.6 : 1) * (aside ? 0.38 : 1);
     const stacked = n.children.length > 0;
+    const listed = n.fileList?.length ?? 0;
     // Zoomed out, tiles are drawn larger than their layout slot so they stay readable.
     const boost = Math.min(1.7, Math.max(1, 0.72 / tf.k)) * (hot ? 1.06 : 1);
     return (
       <g key={v.id} className={`vn${hot ? ' hot' : ''}`} style={{ transform: `translate(${v.x}px, ${v.y}px)` }} opacity={op} {...nodeEvents(v)}>
         <g className="enter">
         <g className="boost" style={{ transform: `translate(${w / 2}px, ${h / 2}px) scale(${boost}) translate(${-w / 2}px, ${-h / 2}px)` }}>
-          <title>{n.file ? (n.file.more ? n.statusWhy : `${n.file.path}${n.file.lines !== undefined ? `, ${n.file.lines} lines` : ''}${n.file.symbols ? `, ${n.file.symbols} symbols` : ''}${files ? '. Click to see what changed.' : ''}`) : `${n.id}: ${n.statusWhy}${n.tech.length ? ` Built with ${tech.slice(0, n.tech.length).join(', ')}.` : ''}${n.tags.length ? ` Tagged ${n.tags.join(', ')}.` : ''}${stacked ? ' Double-click to expand.' : ''}`}</title>
+          <title>{`${n.id}: ${n.statusWhy}${n.tech.length ? ` Built with ${tech.slice(0, n.tech.length).join(', ')}.` : ''}${n.tags.length ? ` Tagged ${n.tags.join(', ')}.` : ''}${stacked ? ' Double-click to expand.' : listed ? ' Double-click to list its files.' : ''}`}</title>
           {stacked && <rect x={6} y={6} width={w} height={h} rx={14} fill="var(--tile)" stroke={stroke} strokeWidth={1} strokeDasharray={dash} opacity={0.7} />}
           <rect className="tile" width={w} height={h} rx={14} fill={fill} stroke={stroke} strokeWidth={sw} strokeDasharray={dash} />
           {marks.get(v.id) === 'now' && <rect className="live-ring" x={-6} y={-6} width={w + 12} height={h + 12} rx={19} />}
@@ -911,7 +937,7 @@ export function App() {
             <>
               <Icon x={(TILE - 28) / 2} y={(TILE - 28) / 2} width={28} height={28} color={unused ? 'var(--ink-3)' : color} stroke={1.6} opacity={planned || unused ? 0.5 : 1} />
               <text className={planned || unused ? 'n-name planned' : 'n-name'} x={TILE / 2} y={TILE + 17} textAnchor="middle" style={st === 'retiring' ? { textDecoration: 'line-through' } : undefined}>{clip(n.name, 19)}</text>
-              {files && !n.file ? <FileRows files={files} x={TILE / 2} y={TILE + 27} open={setDiffPath} /> : (
+              {files ? <FileRows files={files} x={TILE / 2} y={TILE + 27} open={setDiffPath} /> : (
                 <>
                   {roleLines.map((l, i) => (
                     <text key={i} className="n-role" x={TILE / 2} y={TILE + 32 + i * 13} textAnchor="middle" style={{ fill: planned ? 'var(--ink-3)' : color }}>{l}</text>
@@ -929,9 +955,9 @@ export function App() {
           {st === 'verified' && <StatusDot x={w - 3} color="var(--ok)" glyph="✓" />}
           {st === 'failing' && <StatusDot x={w - 3} color="var(--red)" glyph="!" />}
           {st === 'stale' && <StatusDot x={w - 3} color="var(--amber)" glyph="≠" />}
-          {stacked && (
+          {(stacked || listed > 0) && (
             <g className="expand" transform={`translate(${w + 2} ${h + 2})`} onClick={(e) => { e.stopPropagation(); toggle(v.id, true); }}>
-              <title>Expand: {n.children.length} inside</title>
+              <title>{stacked ? `Expand: ${n.children.length} inside` : `List its ${listed} file${listed === 1 ? '' : 's'}`}</title>
               <circle r={10} />
               <path d="M-4.5 0 H4.5 M0 -4.5 V4.5" />
             </g>
@@ -1052,11 +1078,11 @@ export function App() {
             </defs>
             {view && (
               <g className={`cam${glide ? ' glide' : ''}${tf.k < 0.5 ? ' far' : ''}`} style={{ transform: `translate(${tf.x}px, ${tf.y}px) scale(${tf.k})` }}>
-                {view.nodes.filter((v) => v.container).map(renderContainer)}
+                {view.nodes.filter((v) => v.container || v.list).map(renderContainer)}
                 {view.edges.map((m) => renderEdge(m, false))}
                 {/* Highlighted lines rise above the other lines, never above the blocks they connect. */}
                 {view.edges.map((m) => renderEdge(m, true))}
-                {view.nodes.filter((v) => !v.container).map(renderNode)}
+                {view.nodes.filter((v) => !v.container && !v.list).map(renderNode)}
                 {cardEdge && cardEdge.labelAt && <DataCard key={`${cardEdge.id}|${stepEdge?.id ?? ''}|${version}`} m={cardEdge} only={stepEdge} shapes={shapes} at={cardEdge.labelAt} />}
               </g>
             )}

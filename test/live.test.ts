@@ -6,9 +6,10 @@ import { describe, expect, it } from 'vitest';
 import { hook } from '../src/agent.js';
 import { compile } from '../src/compile.js';
 import { commandName, fileDiff, liveFile, noteLive, readLive, type LiveEvent } from '../src/live.js';
-import { fileId, indexGraph, visibleGraph, withFiles } from '../viewer/src/view.js';
+import { indexGraph, visibleGraph, withFiles } from '../viewer/src/view.js';
+import { LIST_ROWS, LIST_W, PATH_H, ROW, defaultOpen, fileRows, fileTree, listSize } from '../viewer/src/files.js';
 import { progressGate, sessionUrl, type ProgressDeps, type Watching } from '../src/viewer-open.js';
-import { liveFiles, liveMarks, liveNode, sizeOf, stepLines } from '../viewer/src/Live.js';
+import { liveFiles, liveMarks, liveNode, livePath, sizeOf, stepLines } from '../viewer/src/Live.js';
 
 function repo(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'armature-live-'));
@@ -240,38 +241,58 @@ describe('what a session changed', () => {
 });
 
 describe('files on the map', () => {
-  it('draws the files of a part inside it, the edited ones always, with the imports between them', () => {
+  it('lists the files of a part inside it as a tree, the edited ones first', () => {
     const root = repo();
-    fs.writeFileSync(path.join(root, 'src/api/a.ts'), "import { b } from './b';\nexport const a = b;\n");
     for (const name of ['b', 'c', 'd', 'e']) fs.writeFileSync(path.join(root, `src/api/${name}.ts`), `export const ${name} = 1;\n`);
+    fs.mkdirSync(path.join(root, 'src/api/routes/v1'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'src/api/routes/v1/orders.ts'), 'export const orders = 1;\n');
     noteLive(root, 's1', 'editing', { file: 'src/api/e.ts' });
     noteLive(root, 's1', 'edited', { file: 'src/api/e.ts' });
     const g = compile(root, { files: true });
-    expect(g.files?.['core.api'].map((f) => f.path)).toEqual(['src/api/a.ts', 'src/api/b.ts', 'src/api/c.ts', 'src/api/d.ts', 'src/api/e.ts']);
-    g.files!['core.api'][0].imports = ['src/api/b.ts'];
     const live = readLive(root, g);
-    const { graph, edges } = withFiles(g, new Set(['src/api/e.ts']), 2);
+    const graph = withFiles(g);
     const api = graph.nodes.find((n) => n.id === 'core.api')!;
-    // The edited file comes first and is never cut; the rest is one block.
-    expect(api.children.map((id) => graph.nodes.find((n) => n.id === id)!.name)).toEqual(['e.ts', 'a.ts', '3 more files']);
-    expect(g.nodes.find((n) => n.id === 'core.api')!.children).toEqual([]);
-    // b.ts is not drawn, so neither is the import that leads to it.
-    expect(edges).toEqual([]);
-    const all = withFiles(g, new Set(), 10);
-    expect(all.edges.map((e) => [e.from, e.to])).toEqual([[fileId('core.api', 'src/api/a.ts'), fileId('core.api', 'src/api/b.ts')]]);
-    // The mark is on the file once its part is open, and on the part or its group while they are closed.
+    // The files ride on the part; they are not nodes of the map, and a group lists none.
+    expect(api.fileList?.map((f) => f.path)).toEqual(g.files?.['core.api'].map((f) => f.path));
+    expect(api.children).toEqual([]);
+    expect(graph.nodes.find((n) => n.id === 'core')!.fileList).toBeUndefined();
+    expect(graph.nodes).toHaveLength(g.nodes.length);
+
+    // Folders first, a chain of single folders joined, and the edited file ahead of the others.
+    const edited = new Set(['src/api/e.ts']);
+    const tree = fileTree(api.fileList!);
+    expect(tree.path).toBe('src/api');
+    const names = (open: Set<string>): string[] => fileRows(tree, open, edited).map((r) => r.name);
+    expect(names(new Set())).toEqual(['routes/v1', 'e.ts', 'a.ts', 'b.ts', 'c.ts', 'd.ts']);
+    expect(names(defaultOpen(tree, edited))).toEqual(['routes/v1', 'orders.ts', 'e.ts', 'a.ts', 'b.ts', 'c.ts', 'd.ts']);
+
+    // The mark is on the part, open or closed, or on its group while that is closed.
     const ix = indexGraph(graph);
-    const e = fileId('core.api', 'src/api/e.ts');
-    expect(liveNode(live, ix)).toBe(e);
-    expect([...liveMarks(live, ix, null, new Set(['core', 'core.api']))]).toEqual([[e, 'now']]);
-    expect([...liveMarks(live, ix, null, new Set(['core']))]).toEqual([['core.api', 'now']]);
+    expect(liveNode(live)).toBe('core.api');
+    expect(livePath(live)).toBe('src/api/e.ts');
+    expect([...liveMarks(live, ix, null, new Set(['core', 'core.api']))]).toEqual([['core.api', 'now']]);
     expect([...liveMarks(live, ix, null, new Set())]).toEqual([['core', 'now']]);
-    expect([...liveFiles(live, ix, null, new Set(['core', 'core.api'])).keys()]).toEqual([e]);
-    // An import between files is not lifted to their parts.
-    const closed = visibleGraph(all.graph, indexGraph(all.graph), { focus: null, expanded: new Set(['core']), showLibraries: true, hidePlanned: false, fileEdges: all.edges });
-    expect([...closed.edges.keys()].filter((k) => k.includes('§'))).toEqual([]);
-    const open = visibleGraph(all.graph, indexGraph(all.graph), { focus: null, expanded: new Set(['core', 'core.api']), showLibraries: true, hidePlanned: false, fileEdges: all.edges });
-    expect([...open.edges.keys()].filter((k) => k.includes('§'))).toHaveLength(1);
+    expect([...liveFiles(live, ix, null, new Set(['core', 'core.api'])).keys()]).toEqual(['core.api']);
+
+    // Opened, the part is one panel of fixed width; closed, a tile.
+    const shown = (expanded: string[]) => visibleGraph(graph, ix, { focus: null, expanded: new Set(expanded), showLibraries: true, hidePlanned: false }).nodes.get('core.api')!;
+    expect(shown(['core'])).toMatchObject({ list: false, w: 56 });
+    expect(shown(['core', 'core.api'])).toMatchObject({ list: true, container: false, w: LIST_W });
+  });
+
+  it('keeps the panel the same height however many files there are', () => {
+    const many = Array.from({ length: 80 }, (_, i) => ({ path: `src/big/f${String(i).padStart(2, '0')}.ts` }));
+    const deep = Array.from({ length: 80 }, (_, i) => ({ path: `src/big/d${i % 20}/f${i}.ts` }));
+    const few = many.slice(0, 3);
+    expect(listSize(many, 44).h).toBe(44 + PATH_H + LIST_ROWS * ROW + 8);
+    expect(listSize(few, 44).h).toBe(44 + PATH_H + 3 * ROW + 8);
+    expect(listSize(deep, 44)).toEqual(listSize(many, 44));
+    // Too many to show at once: the folders start closed, except the one a session edited in.
+    const tree = fileTree(deep);
+    expect(fileRows(tree, defaultOpen(tree, new Set()), new Set())).toHaveLength(20);
+    const rows = fileRows(tree, defaultOpen(tree, new Set(['src/big/d7/f7.ts'])), new Set(['src/big/d7/f7.ts']));
+    expect(rows.slice(0, 2).map((r) => r.name)).toEqual(['d7', 'f7.ts']);
+    expect(rows).toHaveLength(24);
   });
 });
 
