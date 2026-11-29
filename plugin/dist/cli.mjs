@@ -19596,6 +19596,7 @@ function git$1(root, args) {
 			"core.quotePath=false",
 			...args
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -19854,6 +19855,7 @@ function readPullRequests(root, cacheDir) {
 			"--json",
 			"number,title,url,headRefName,state,createdAt,mergedAt,author,files"
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -21320,6 +21322,7 @@ function git(root, args) {
 			"core.quotePath=false",
 			...args
 		], {
+			windowsHide: true,
 			cwd: root,
 			encoding: "utf8",
 			stdio: [
@@ -25421,6 +25424,7 @@ function newSinceRun(now, then) {
 */
 async function problemsAt(root, ref) {
 	const run = (args) => execFileSync("git", args, {
+		windowsHide: true,
 		cwd: root,
 		encoding: "utf8",
 		stdio: [
@@ -25591,6 +25595,7 @@ function modelAt(root, ref) {
 			"--",
 			MODEL_DIR
 		], {
+			windowsHide: true,
 			cwd: root,
 			stdio: [
 				"ignore",
@@ -25604,6 +25609,7 @@ function modelAt(root, ref) {
 			"-C",
 			dir
 		], {
+			windowsHide: true,
 			input: tar,
 			stdio: [
 				"pipe",
@@ -25630,6 +25636,7 @@ function diffModel(root, ref) {
 			"--quiet",
 			`${ref}^{commit}`
 		], {
+			windowsHide: true,
 			cwd: root,
 			stdio: "ignore"
 		});
@@ -26217,6 +26224,7 @@ function startViewer(root) {
 			"--idle",
 			String(30)
 		], {
+			windowsHide: true,
 			cwd: root,
 			detached: true,
 			stdio: "ignore"
@@ -26240,6 +26248,7 @@ function openBrowser(url) {
 	]] : ["xdg-open", [url]];
 	try {
 		spawn(cmd, args, {
+			windowsHide: true,
 			detached: true,
 			stdio: "ignore"
 		}).unref();
@@ -28628,6 +28637,7 @@ function parseMarketplace(text, ref) {
 			"get-url",
 			"origin"
 		], {
+			windowsHide: true,
 			cwd: PKG_ROOT,
 			encoding: "utf8",
 			stdio: [
@@ -29101,7 +29111,10 @@ function claudeBin$1() {
 		"/usr/local/bin/claude"
 	]) if (fs.existsSync(p)) return p;
 	try {
-		return execFileSync("which", ["claude"], { encoding: "utf8" }).trim() || null;
+		return execFileSync("which", ["claude"], {
+			windowsHide: true,
+			encoding: "utf8"
+		}).trim() || null;
 	} catch {
 		return null;
 	}
@@ -29115,8 +29128,12 @@ function prepare(root, variant, cliBin) {
 		"--no-hardlinks",
 		root,
 		dir
-	], { stdio: "ignore" });
+	], {
+		windowsHide: true,
+		stdio: "ignore"
+	});
 	const head = execFileSync("git", ["rev-parse", "HEAD"], {
+		windowsHide: true,
 		cwd: root,
 		encoding: "utf8"
 	}).trim();
@@ -29125,6 +29142,7 @@ function prepare(root, variant, cliBin) {
 		"--quiet",
 		head
 	], {
+		windowsHide: true,
 		cwd: dir,
 		stdio: "ignore"
 	});
@@ -29138,7 +29156,10 @@ function prepare(root, variant, cliBin) {
 			"install",
 			"--root",
 			dir
-		], { stdio: "ignore" });
+		], {
+			windowsHide: true,
+			stdio: "ignore"
+		});
 	} else fs.rmSync(path.join(dir, MODEL_DIR), {
 		recursive: true,
 		force: true
@@ -29162,6 +29183,7 @@ function runClaude(bin, cwd, task) {
 	];
 	return new Promise((resolve) => {
 		const child = spawn(bin, args, {
+			windowsHide: true,
 			cwd,
 			stdio: [
 				"ignore",
@@ -29235,6 +29257,7 @@ async function evalAgent(root, tasksFile, cliBin, log) {
 			let ok = null;
 			if (t.check) try {
 				execFileSync("sh", ["-c", t.check], {
+					windowsHide: true,
 					cwd: dir,
 					stdio: "ignore",
 					timeout: 9e5
@@ -29282,7 +29305,10 @@ function claudeBin() {
 		"/opt/homebrew/bin/claude",
 		"/usr/local/bin/claude"
 	]) if (fs.existsSync(p)) return p;
-	const r = spawnSync("which", ["claude"], { encoding: "utf8" });
+	const r = spawnSync("which", ["claude"], {
+		windowsHide: true,
+		encoding: "utf8"
+	});
 	return r.status === 0 ? r.stdout.trim() : null;
 }
 /** Which files would be summarised: not tests, not tiny, not already summarised at their current content. */
@@ -29315,6 +29341,7 @@ function summarize(root, idx, plan, log) {
 			"--model",
 			process.env.ARMATURE_SUMMARY_MODEL ?? "haiku"
 		], {
+			windowsHide: true,
 			input: prompt,
 			encoding: "utf8",
 			maxBuffer: 67108864,

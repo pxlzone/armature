@@ -12,7 +12,8 @@ import { pluginInputsHash } from './plugin-inputs.mjs';
 const root = path.resolve(import.meta.dirname, '..');
 const out = path.join(root, 'plugin');
 const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-const run = (cmd, args) => execFileSync(cmd, args, { cwd: root, stdio: 'inherit' });
+// On Windows npx is npx.cmd, which execFileSync starts only through a shell. The arguments here hold no spaces.
+const run = (cmd, args) => execFileSync(cmd, args, { windowsHide: true, cwd: root, stdio: 'inherit', shell: process.platform === 'win32' });
 
 fs.rmSync(out, { recursive: true, force: true });
 

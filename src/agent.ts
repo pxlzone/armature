@@ -538,7 +538,7 @@ export function parseMarketplace(text: string | undefined, ref?: string): Market
   let t = text?.trim();
   if (!t) {
     try {
-      t = String(execFileSync('git', ['remote', 'get-url', 'origin'], { cwd: PKG_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
+      t = String(execFileSync('git', ['remote', 'get-url', 'origin'], { windowsHide: true, cwd: PKG_ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })).trim();
     } catch {
       return null;
     }

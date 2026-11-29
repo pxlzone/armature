@@ -144,7 +144,7 @@ function claudeBin(): string | null {
   if (env) return env;
   for (const p of [path.join(os.homedir(), '.claude', 'local', 'claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude']) if (fs.existsSync(p)) return p;
   try {
-    return execFileSync('which', ['claude'], { encoding: 'utf8' }).trim() || null;
+    return execFileSync('which', ['claude'], { windowsHide: true, encoding: 'utf8' }).trim() || null;
   } catch {
     return null;
   }
@@ -153,13 +153,13 @@ function claudeBin(): string | null {
 /** Copies the repo into a scratch folder (a local clone, so the original is never touched), with or without the tooling. */
 function prepare(root: string, variant: AgentRun['variant'], cliBin: string): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), `armature-eval-${variant}-`));
-  execFileSync('git', ['clone', '--quiet', '--no-hardlinks', root, dir], { stdio: 'ignore' });
-  const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
-  execFileSync('git', ['checkout', '--quiet', head], { cwd: dir, stdio: 'ignore' });
+  execFileSync('git', ['clone', '--quiet', '--no-hardlinks', root, dir], { windowsHide: true, stdio: 'ignore' });
+  const head = execFileSync('git', ['rev-parse', 'HEAD'], { windowsHide: true, cwd: root, encoding: 'utf8' }).trim();
+  execFileSync('git', ['checkout', '--quiet', head], { windowsHide: true, cwd: dir, stdio: 'ignore' });
   if (variant === 'armature') {
     // The model may be uncommitted; copy it over, then wire Claude Code in the copy only.
     fs.cpSync(path.join(root, MODEL_DIR), path.join(dir, MODEL_DIR), { recursive: true, filter: (src) => !src.includes(`${path.sep}.cache`) });
-    execFileSync('node', [cliBin, 'install', '--root', dir], { stdio: 'ignore' });
+    execFileSync('node', [cliBin, 'install', '--root', dir], { windowsHide: true, stdio: 'ignore' });
   } else {
     fs.rmSync(path.join(dir, MODEL_DIR), { recursive: true, force: true });
   }
@@ -171,7 +171,7 @@ function runClaude(bin: string, cwd: string, task: AgentTask): Promise<Omit<Agen
   const extra = (process.env.ARMATURE_CLAUDE_ARGS ?? '').split(' ').filter(Boolean);
   const args = ['-p', task.prompt, '--output-format', 'stream-json', '--verbose', '--max-turns', String(task.maxTurns ?? 40), '--permission-mode', 'acceptEdits', ...extra];
   return new Promise((resolve) => {
-    const child = spawn(bin, args, { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(bin, args, { windowsHide: true, cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     const tools: Record<string, number> = {};
     const read = new Set<string>();
     const res = { turns: 0, inputTokens: 0, outputTokens: 0, cacheRead: 0, cacheWrite: 0, costUsd: 0, tools, filesRead: 0, seconds: 0 } as Omit<AgentRun, 'task' | 'variant' | 'ok'>;
@@ -232,7 +232,7 @@ export async function evalAgent(root: string, tasksFile: string, cliBin: string,
         let ok: boolean | null = null;
         if (t.check) {
           try {
-            execFileSync('sh', ['-c', t.check], { cwd: dir, stdio: 'ignore', timeout: 15 * 60 * 1000 });
+            execFileSync('sh', ['-c', t.check], { windowsHide: true, cwd: dir, stdio: 'ignore', timeout: 15 * 60 * 1000 });
             ok = true;
           } catch {
             ok = false;

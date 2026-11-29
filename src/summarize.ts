@@ -15,7 +15,7 @@ function claudeBin(): string | null {
   const env = process.env.ARMATURE_CLAUDE_BIN;
   if (env) return env;
   for (const p of [path.join(os.homedir(), '.claude', 'local', 'claude'), '/opt/homebrew/bin/claude', '/usr/local/bin/claude']) if (fs.existsSync(p)) return p;
-  const r = spawnSync('which', ['claude'], { encoding: 'utf8' });
+  const r = spawnSync('which', ['claude'], { windowsHide: true, encoding: 'utf8' });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
@@ -52,7 +52,7 @@ export function summarize(root: string, idx: CodeIndex, plan: SummarizePlan, log
       return `=== ${p}\nExported:\n${sigs}\nStart of file:\n${head}`;
     });
     const prompt = `For each file below, write one sentence (at most 20 words) saying what it does and why it exists, for a developer deciding whether to open it. Answer with only a JSON object mapping each file path to its sentence.\n\n${parts.join('\n\n')}`;
-    const r = spawnSync(bin, ['-p', '--output-format', 'json', '--model', process.env.ARMATURE_SUMMARY_MODEL ?? 'haiku'], { input: prompt, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60 * 1000 });
+    const r = spawnSync(bin, ['-p', '--output-format', 'json', '--model', process.env.ARMATURE_SUMMARY_MODEL ?? 'haiku'], { windowsHide: true, input: prompt, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, timeout: 5 * 60 * 1000 });
     if (r.status !== 0) {
       log(`batch ${i / BATCH + 1}: the claude CLI failed (${(r.stderr || '').slice(0, 200)})`);
       continue;
