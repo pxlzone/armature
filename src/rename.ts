@@ -126,7 +126,7 @@ class Rewriter {
       : kind === 'beat' || kind === 'expect' ? this.beat(ref.replace(/:$/, '')) + (ref.endsWith(':') ? ':' : '')
       : this.ren.type === kind && ref === this.ren.from ? this.ren.to : ref;
     // A beat's line ends with what backs its claim, as written in the story file.
-    const backed = kind === 'beat' ? rest.replace(/ backed by (.+)$/, (_m, list: string) => ` backed by ${list.split(', ').map((x) => this.any(x)).join(', ')}`) : rest;
+    const backed = kind === 'beat' ? rest.replace(/^(|.*") backed by (.+)$/, (_m, claim: string, list: string) => `${claim} backed by ${list.split(', ').map((x) => this.any(x)).join(', ')}`) : rest;
     return `${how} ${kind} ${fixed}${backed}`;
   }
 }

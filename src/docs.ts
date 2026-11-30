@@ -187,7 +187,11 @@ export function collectDocs(
     for (const t of [...about, ...inlineRefs(body)]) {
       const found = resolve(t);
       if (!found) {
-        if (model) broken.add(t);
+        // "a/b" is a beat only when "a" is a story. Any other bracketed text with a slash is a path
+        // or prose, as it was before stories existed, and is left alone.
+        const slash = t.indexOf('/');
+        const prose = slash >= 0 && !about.includes(t) && !resolve(`story:${t.slice(0, slash)}`);
+        if (model && !prose) broken.add(t);
         continue;
       }
       const { also, ...hit } = found;

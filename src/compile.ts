@@ -1490,10 +1490,6 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
     return undefined;
   };
   const stories = collectStoriesHere();
-  for (const st of stories) {
-    refIx.stories.add(st.id);
-    for (const b of st.beats) refIx.beats.add(b.ref);
-  }
   function collectStoriesHere(): Story[] {
     const openBy = (id: string | undefined): string | undefined => (id && open(id) && changes.get(id)?.state !== 'dropped' ? id : undefined);
     const nodeStanding = (n: GNode): Standing => {
@@ -1546,6 +1542,8 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
         if (by) return { state: 'unbacked', causes: [{ text: `flow ${f.id} is planned by change "${by}"`, under: by }] };
         const parts = [...new Set(f.steps.map((st) => st.edge).filter((x): x is string => !!x))].map((id) => linkStanding(edges.find((e) => e.id === id)!));
         if (!parts.length) return { state: 'unchecked', causes: [{ text: `flow ${f.id} walks no declared link` }] };
+        // A step that matches no declared link is a part of the flow nothing can vouch for.
+        for (const st of f.steps) if (!st.edge) parts.push({ state: 'unchecked', causes: [{ text: `step "${st.text.trim()}" matches no declared link` }] });
         const state: ClaimState = worst(parts.map((x) => x.state));
         const causes: Cause[] = parts.filter((x) => x.state === state).flatMap((x) => x.causes).map((c) => ({ ...c, text: `flow ${f.id}: ${c.text}` }));
         return { state, causes: [...new Map(causes.map((c) => [c.text, c])).values()] };
@@ -1557,6 +1555,10 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
     const { stories: found, problems: storyProblems } = collectStories({
       root, dir: mdir, files: repo.files,
       load: (abs) => loadYaml(abs, 'story'),
+      known: (ids, beats) => {
+        for (const id of ids) refIx.stories.add(id);
+        for (const b of beats) refIx.beats.add(b);
+      },
       resolve: resolveStory,
       standing,
       changeState: (id) => changes.get(id)?.state,
@@ -1609,7 +1611,8 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
   const beatRefs = new Set(stories.flatMap((st) => st.beats.map((b) => b.ref)));
   for (const c of changes.values()) {
     for (const e of c.expects ?? []) {
-      if (!beatRefs.has(e.beat)) err('reference', `Change "${c.id}" expects something of "${e.beat}", which is not a beat. Write it as story/beat.`, c.id, `${mdir}/changes/${c.id}.yaml`);
+      // A finished change is history: the beat it spoke of may be gone since.
+      if (!beatRefs.has(e.beat) && (c.state === 'proposed' || c.state === 'approved')) err('reference', `Change "${c.id}" expects something of "${e.beat}", which is not a beat. Write it as story/beat.`, c.id, `${mdir}/changes/${c.id}.yaml`);
       c.elements.push(`add ${expectLine(e)}`);
     }
   }

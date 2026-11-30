@@ -30,6 +30,8 @@ export interface StoryContext {
   files: string[];
   /** Parses and validates one story file, reporting what is wrong with it. Null when it cannot be read. */
   load: (abs: string) => any | null;
+  /** Told every story id and story/beat once the files are read, before any name is resolved, so a goal may name them. */
+  known: (stories: string[], beats: string[]) => void;
   /** The compiler's own resolver, so a name means the same thing here as everywhere else. */
   resolve: (text: string) => Resolved | null;
   /** The computed status of what a reference names. */
@@ -82,13 +84,20 @@ export function collectStories(ctx: StoryContext): { stories: Story[]; problems:
   const stories: Story[] = [];
   /** What the compiler said about each backing, with the change behind each cause. */
   const standings = new Map<Backing, Standing>();
+  // Read every file first: a goal may name a story or a beat that a later file holds.
+  const read: Array<{ id: string; file: string; data: any }> = [];
   for (const name of names) {
-    const abs = path.join(dirAbs, name);
     const file = `${ctx.dir}/stories/${name}`;
     const id = name.replace(/\.ya?ml$/, '');
     if (!SLUG.test(id)) err('id', `File name "${id}" is not a valid story id (lowercase letters, digits, dashes).`, id, file);
-    const data = ctx.load(abs);
-    if (!data) continue;
+    const data = ctx.load(path.join(dirAbs, name));
+    if (data) read.push({ id, file, data });
+  }
+  ctx.known(
+    read.map((x) => x.id),
+    read.flatMap((x) => toArr<any>(x.data.beats).filter((b) => b && typeof b === 'object' && typeof b.id === 'string').map((b) => `${x.id}/${b.id}`)),
+  );
+  for (const { id, file, data } of read) {
     if (data.id && data.id !== id) err('id', `id "${data.id}" does not match file name "${id}".`, id, file);
     const story: Story = {
       id, title: str(data.title) ?? id.replace(/[-_]/g, ' '), headline: str(data.headline) ?? '', audience: str(data.audience), goal: str(data.goal),

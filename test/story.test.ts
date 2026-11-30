@@ -212,6 +212,48 @@ describe('stories', () => {
     expect(codes(g, 'warning')).not.toContain('scope-changed');
   });
 
+  it('leaves bracketed paths in documents alone, and still reports a beat that is not there', () => {
+    write('armature/stories/pricing.yaml', STORY);
+    write('armature/docs/guides/pricing.md', '---\nkind: guide\nabout: [story:pricing]\n---\n# Pricing\n\nThe server is [[src/api/server.ts]]. See [[pricing/refund]] and [[pricing/nope]].\n');
+    const g = compile(root);
+    const broken = g.problems.filter((p) => p.code === 'doc-reference').map((p) => p.message).join('\n');
+    expect(broken).toContain('[[pricing/nope]]');
+    expect(broken).not.toContain('server.ts');
+    expect(broken).not.toContain('[[pricing/refund]]');
+  });
+
+  it('lets a finished change keep what it expected of a beat that is gone since', () => {
+    write('armature/stories/pricing.yaml', STORY);
+    write('armature/changes/other.yaml', 'title: Something else\nstate: done\nexpects:\n  - beat: pricing/gone\n    text: Something.\n');
+    expect(errors(compile(root)).filter((e) => e.includes('pricing/gone'))).toEqual([]);
+    write('armature/changes/other.yaml', 'title: Something else\nstate: approved\nexpects:\n  - beat: pricing/gone\n    text: Something.\n');
+    expect(errors(compile(root)).join('\n')).toContain('"pricing/gone", which is not a beat');
+  });
+
+  it('never calls a flow backed while one of its steps matches no declared link', () => {
+    write('armature/flows/order.yaml', 'headline: A buyer orders.\nsteps:\n  - api -> billing#charge\n  - web -> api#checkout\n');
+    write('armature/stories/pricing.yaml', STORY.replace('backs: [billing]', 'backs: [order]'));
+    const b = compile(root).stories[0].beats[0];
+    expect(b.state).not.toBe('backed');
+    expect(b.why.join('\n')).toContain('matches no declared link');
+  });
+
+  it('rewrites the backing in the approval record when the claim itself says "backed by"', () => {
+    write('armature/stories/pricing.yaml', STORY.replace('A refund from the admin page, the same day.', 'A refund backed by the admin page.').replace('    backs: [refund]\n', '    backs: [refund]\n    change: refunds\n'));
+    approveChange(root, 'refunds', 'Pat');
+    rename(root, 'flow:refund', 'refund-card');
+    expect(readApprovals(root).refunds.elements).toContain('add beat pricing/refund: "A refund backed by the admin page." backed by refund-card');
+    expect(codes(compile(root), 'warning')).not.toContain('scope-changed');
+  });
+
+  it('lets a goal name another story or a beat, whichever file comes first', () => {
+    write('armature/stories/pricing.yaml', STORY.replace('goal: api#checkout', 'goal: story:start'));
+    write('armature/stories/start.yaml', 'title: Start page\ngoal: pricing/refund\nbeats:\n  - id: hello\n    asks: Where am I?\n');
+    expect(errors(compile(root))).toEqual([]);
+    write('armature/stories/start.yaml', 'title: Start page\ngoal: pricing/nope\nbeats:\n  - id: hello\n    asks: Where am I?\n');
+    expect(errors(compile(root)).join('\n')).toContain('goal "pricing/nope" names nothing');
+  });
+
   it('prints a manifest of stories, beats in order and their files [req core.stories:manifest-lists-beats-and-files]', () => {
     write('armature/stories/pricing.yaml', STORY);
     const m = JSON.parse(storiesJson(compile(root)));

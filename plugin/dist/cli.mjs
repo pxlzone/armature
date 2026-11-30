@@ -22726,7 +22726,9 @@ function collectDocs(root, files, nodes, changes, declared, resolve = () => null
 		for (const t of [...about, ...inlineRefs(body)]) {
 			const found = resolve(t);
 			if (!found) {
-				if (model) broken.add(t);
+				const slash = t.indexOf("/");
+				const prose = slash >= 0 && !about.includes(t) && !resolve(`story:${t.slice(0, slash)}`);
+				if (model && !prose) broken.add(t);
 				continue;
 			}
 			const { also, ...hit } = found;
@@ -23356,13 +23358,20 @@ function collectStories(ctx) {
 	const stories = [];
 	/** What the compiler said about each backing, with the change behind each cause. */
 	const standings = /* @__PURE__ */ new Map();
+	const read = [];
 	for (const name of names) {
-		const abs = path.join(dirAbs, name);
 		const file = `${ctx.dir}/stories/${name}`;
 		const id = name.replace(/\.ya?ml$/, "");
 		if (!SLUG$1.test(id)) err("id", `File name "${id}" is not a valid story id (lowercase letters, digits, dashes).`, id, file);
-		const data = ctx.load(abs);
-		if (!data) continue;
+		const data = ctx.load(path.join(dirAbs, name));
+		if (data) read.push({
+			id,
+			file,
+			data
+		});
+	}
+	ctx.known(read.map((x) => x.id), read.flatMap((x) => toArr$1(x.data.beats).filter((b) => b && typeof b === "object" && typeof b.id === "string").map((b) => `${x.id}/${b.id}`)));
+	for (const { id, file, data } of read) {
 		if (data.id && data.id !== id) err("id", `id "${data.id}" does not match file name "${id}".`, id, file);
 		const story = {
 			id,
@@ -25331,10 +25340,6 @@ function compile$1(root, opts = {}) {
 		for (let cur = n; cur; cur = cur.parent ? nodes.get(cur.parent) : void 0) if (cur.change) return cur.change;
 	};
 	const stories = collectStoriesHere();
-	for (const st of stories) {
-		refIx.stories.add(st.id);
-		for (const b of st.beats) refIx.beats.add(b.ref);
-	}
 	function collectStoriesHere() {
 		const openBy = (id) => id && open(id) && changes.get(id)?.state !== "dropped" ? id : void 0;
 		const nodeStanding = (n) => {
@@ -25441,6 +25446,10 @@ function compile$1(root, opts = {}) {
 					state: "unchecked",
 					causes: [{ text: `flow ${f.id} walks no declared link` }]
 				};
+				for (const st of f.steps) if (!st.edge) parts.push({
+					state: "unchecked",
+					causes: [{ text: `step "${st.text.trim()}" matches no declared link` }]
+				});
 				const state = worst(parts.map((x) => x.state));
 				const causes = parts.filter((x) => x.state === state).flatMap((x) => x.causes).map((c) => ({
 					...c,
@@ -25463,6 +25472,10 @@ function compile$1(root, opts = {}) {
 			dir: mdir,
 			files: repo.files,
 			load: (abs) => loadYaml(abs, "story"),
+			known: (ids, beats) => {
+				for (const id of ids) refIx.stories.add(id);
+				for (const b of beats) refIx.beats.add(b);
+			},
 			resolve: resolveStory,
 			standing,
 			changeState: (id) => changes.get(id)?.state
@@ -25523,7 +25536,7 @@ function compile$1(root, opts = {}) {
 	}
 	const beatRefs = new Set(stories.flatMap((st) => st.beats.map((b) => b.ref)));
 	for (const c of changes.values()) for (const e of c.expects ?? []) {
-		if (!beatRefs.has(e.beat)) err("reference", `Change "${c.id}" expects something of "${e.beat}", which is not a beat. Write it as story/beat.`, c.id, `${mdir}/changes/${c.id}.yaml`);
+		if (!beatRefs.has(e.beat) && (c.state === "proposed" || c.state === "approved")) err("reference", `Change "${c.id}" expects something of "${e.beat}", which is not a beat. Write it as story/beat.`, c.id, `${mdir}/changes/${c.id}.yaml`);
 		c.elements.push(`add ${expectLine(e)}`);
 	}
 	const named = /* @__PURE__ */ new Set();
@@ -27463,7 +27476,7 @@ var Rewriter = class {
 		const m = text.match(/^(\w+) (\w+) (\S+)(.*)$/);
 		if (!m) return text;
 		const [, how, kind, ref, rest] = m;
-		return `${how} ${kind} ${kind === "node" ? this.mapNode(ref) : kind === "interface" ? this.part(ref, "#", "interface") : kind === "requirement" ? this.part(ref, ":", "requirement") : kind === "link" ? !ref.includes(">") ? this.part(ref, "~", "link") : ref.split(">").map((p, i) => i === 1 ? p : this.target(p.replace(/~\d+$/, "")) + (p.match(/~\d+$/)?.[0] ?? "")).join(">") : kind === "shape" ? this.shape(ref) : kind === "story" ? this.ren.type === "story" && ref === this.ren.from ? this.ren.to : ref : kind === "beat" || kind === "expect" ? this.beat(ref.replace(/:$/, "")) + (ref.endsWith(":") ? ":" : "") : this.ren.type === kind && ref === this.ren.from ? this.ren.to : ref}${kind === "beat" ? rest.replace(/ backed by (.+)$/, (_m, list) => ` backed by ${list.split(", ").map((x) => this.any(x)).join(", ")}`) : rest}`;
+		return `${how} ${kind} ${kind === "node" ? this.mapNode(ref) : kind === "interface" ? this.part(ref, "#", "interface") : kind === "requirement" ? this.part(ref, ":", "requirement") : kind === "link" ? !ref.includes(">") ? this.part(ref, "~", "link") : ref.split(">").map((p, i) => i === 1 ? p : this.target(p.replace(/~\d+$/, "")) + (p.match(/~\d+$/)?.[0] ?? "")).join(">") : kind === "shape" ? this.shape(ref) : kind === "story" ? this.ren.type === "story" && ref === this.ren.from ? this.ren.to : ref : kind === "beat" || kind === "expect" ? this.beat(ref.replace(/:$/, "")) + (ref.endsWith(":") ? ":" : "") : this.ren.type === kind && ref === this.ren.from ? this.ren.to : ref}${kind === "beat" ? rest.replace(/^(|.*") backed by (.+)$/, (_m, claim, list) => `${claim} backed by ${list.split(", ").map((x) => this.any(x)).join(", ")}`) : rest}`;
 	}
 };
 /** The keys above a scalar in a YAML document, outermost first. A value's own key is the last. */
