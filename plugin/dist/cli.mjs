@@ -15523,6 +15523,14 @@ var WARNING_INFO = {
 	"stale-accept": {
 		group: "incomplete",
 		what: "An accept entry in system.yaml matches no warning any more. Remove it."
+	},
+	"unbacked-claim": {
+		group: "incomplete",
+		what: "A beat of a story claims something the system does not stand behind yet: what it names is planned, being built, stale, failing, being retired, or not seen in the code."
+	},
+	"bare-claim": {
+		group: "incomplete",
+		what: "A beat of a story makes a claim and names nothing in \"backs:\", so nothing can say whether the system stands behind it."
 	}
 };
 var GROUP_TITLE = {
@@ -22606,7 +22614,7 @@ function splitHeader(text) {
 		body: text.slice(m[0].length)
 	};
 }
-var REF = /\[\[\s*([A-Za-z0-9][A-Za-z0-9_.#:~-]*)\s*(?:\|[^[\]\n]*)?\]\]/g;
+var REF = /\[\[\s*([A-Za-z0-9][A-Za-z0-9_.#:~/-]*)\s*(?:\|[^[\]\n]*)?\]\]/g;
 /** Every [[reference]] in the prose of a document. Code blocks and inline code are skipped. */
 function inlineRefs(body) {
 	return [...body.replace(/```[\s\S]*?```/g, "").replace(/~~~[\s\S]*?~~~/g, "").replace(/`[^`\n]*`/g, "").matchAll(REF)].map((m) => m[1]);
@@ -23127,7 +23135,9 @@ function refIndexOf(g) {
 		links: new Map(g.edges.filter((e) => e.ref).map((e) => [e.ref, e.id])),
 		shapes: new Map(g.shapes.map((s) => [s.id, s.fields.map((f) => f.name)])),
 		flows: new Set(g.flows.map((f) => f.id)),
-		changes: new Set(g.changes.map((c) => c.id))
+		changes: new Set(g.changes.map((c) => c.id)),
+		stories: new Set((g.stories ?? []).map((s) => s.id)),
+		beats: new Set((g.stories ?? []).flatMap((s) => s.beats.map((b) => b.ref)))
 	};
 }
 /** A node by its full id, or by its last segments when exactly one node ends with them. */
@@ -23160,7 +23170,8 @@ var KINDS = [
 	"node",
 	"shape",
 	"flow",
-	"change"
+	"change",
+	"story"
 ];
 function resolveRef(ix, text) {
 	const node = (ref) => findNode(ix.nodeIds, ref).id;
@@ -23199,12 +23210,22 @@ function resolveRef(ix, text) {
 			id: name,
 			also: []
 		} : null;
+		if (kind === "story") return ix.stories.has(name) ? {
+			type: "story",
+			id: name,
+			also: []
+		} : null;
 		return ix.changes.has(name) ? {
 			type: "change",
 			id: name,
 			also: []
 		} : null;
 	}
+	if (text.includes("/")) return ix.beats.has(text) ? {
+		type: "beat",
+		id: text,
+		also: []
+	} : null;
 	const found = [];
 	if (ix.nodeIds.includes(text)) found.push({
 		type: "node",
@@ -23230,6 +23251,12 @@ function resolveRef(ix, text) {
 		id: text,
 		also: [],
 		as: `change:${text}`
+	});
+	if (ix.stories.has(text)) found.push({
+		type: "story",
+		id: text,
+		also: [],
+		as: `story:${text}`
 	});
 	if (!ix.nodeIds.includes(text)) {
 		const nid = node(text);
@@ -23261,6 +23288,192 @@ function shapeRef(ix, text) {
 		id: text.slice(0, dot),
 		also: []
 	} : null;
+}
+// src/story.ts
+/** What a claim can stand on. A shape or a change is not something a page can promise. */
+var BACKABLE = [
+	"node",
+	"interface",
+	"link",
+	"requirement",
+	"flow"
+];
+var RANK = {
+	unbacked: 0,
+	unchecked: 1,
+	backed: 2
+};
+var SLUG$1 = /^[a-z0-9][a-z0-9_-]*$/;
+var toArr$1 = (v) => v === void 0 || v === null ? [] : Array.isArray(v) ? v : [v];
+var str = (v) => typeof v === "string" && v.trim() ? v : void 0;
+/** The worst of several states: unbacked, then unchecked, then backed. */
+function worst(states) {
+	return states.reduce((a, b) => RANK[b] < RANK[a] ? b : a, "backed");
+}
+/** A change is open for a story while a person may still act on it. */
+var isOpen = (s) => s === "proposed" || s === "approved";
+function collectStories(ctx) {
+	const problems = [];
+	const err = (code, message, ref, file) => {
+		problems.push({
+			level: "error",
+			code,
+			message,
+			ref,
+			file
+		});
+	};
+	const warn = (code, message, ref, file, items) => {
+		problems.push({
+			level: "warning",
+			code,
+			message,
+			ref,
+			file,
+			group: warningGroup(code),
+			...items?.length ? { items } : {}
+		});
+	};
+	const dirAbs = path.join(ctx.root, ctx.dir, "stories");
+	let names;
+	try {
+		names = fs.readdirSync(dirAbs).filter((f) => /\.ya?ml$/.test(f)).sort();
+	} catch {
+		return {
+			stories: [],
+			problems
+		};
+	}
+	const checkChange = (id, ref, file) => {
+		if (id && ctx.changeState(id) === void 0) err("reference", `Change "${id}" does not exist.`, ref, file);
+	};
+	const fileMatch = (glob) => {
+		const clean = glob.replace(/^\.\//, "");
+		if (!/[*?[{]/.test(clean)) return ctx.files.includes(clean) ? [clean] : [];
+		const m = (0, import_picomatch.default)(clean, { dot: true });
+		return ctx.files.filter((f) => m(f));
+	};
+	const stories = [];
+	/** What the compiler said about each backing, with the change behind each cause. */
+	const standings = /* @__PURE__ */ new Map();
+	for (const name of names) {
+		const abs = path.join(dirAbs, name);
+		const file = `${ctx.dir}/stories/${name}`;
+		const id = name.replace(/\.ya?ml$/, "");
+		if (!SLUG$1.test(id)) err("id", `File name "${id}" is not a valid story id (lowercase letters, digits, dashes).`, id, file);
+		const data = ctx.load(abs);
+		if (!data) continue;
+		if (data.id && data.id !== id) err("id", `id "${data.id}" does not match file name "${id}".`, id, file);
+		const story = {
+			id,
+			title: str(data.title) ?? id.replace(/[-_]/g, " "),
+			headline: str(data.headline) ?? "",
+			audience: str(data.audience),
+			goal: str(data.goal),
+			beats: [],
+			change: str(data.change),
+			modify: str(data.modify),
+			retire: str(data.retire),
+			file
+		};
+		checkChange(story.change, id, file);
+		checkChange(story.modify, id, file);
+		checkChange(story.retire, id, file);
+		if (story.goal && !ctx.resolve(story.goal)) err("reference", `Story "${id}" goal "${story.goal}" names nothing in the model.`, id, file);
+		const seen = /* @__PURE__ */ new Set();
+		for (const raw of toArr$1(data.beats)) {
+			if (!raw || typeof raw !== "object" || typeof raw.id !== "string") continue;
+			const ref = `${id}/${raw.id}`;
+			if (seen.has(raw.id)) {
+				err("duplicate", `Story "${id}" has two beats with the id "${raw.id}".`, ref, file);
+				continue;
+			}
+			seen.add(raw.id);
+			const beat = {
+				id: raw.id,
+				ref,
+				story: id,
+				renders: toArr$1(raw.renders).map(String),
+				files: [],
+				asks: str(raw.asks),
+				claim: str(raw.claim),
+				proof: str(raw.proof),
+				backs: toArr$1(raw.backs).map(String),
+				backing: [],
+				next: str(raw.next),
+				change: str(raw.change),
+				modify: str(raw.modify),
+				retire: str(raw.retire),
+				why: []
+			};
+			checkChange(beat.change, ref, file);
+			checkChange(beat.modify, ref, file);
+			checkChange(beat.retire, ref, file);
+			const adding = beat.change ?? story.change;
+			for (const r of beat.renders) {
+				const hits = fileMatch(r);
+				if (!hits.length && !isOpen(adding ? ctx.changeState(adding) : void 0)) err("reference", `Beat "${ref}" renders "${r}", which matches no file in the repo.`, ref, file);
+				for (const h of hits) if (!beat.files.includes(h)) beat.files.push(h);
+			}
+			for (const text of beat.backs) {
+				let r = ctx.resolve(text);
+				if (r && !BACKABLE.includes(r.type)) r = r.also.map((x) => ctx.resolve(x)).find((x) => x && BACKABLE.includes(x.type)) ?? r;
+				if (!r) {
+					err("reference", `Beat "${ref}" backs its claim with "${text}", which names nothing in the model.`, ref, file);
+					continue;
+				}
+				if (!BACKABLE.includes(r.type)) {
+					err("reference", `Beat "${ref}" backs its claim with ${r.type} "${r.id}". A claim stands on a node, an interface, a link, a requirement or a flow.`, ref, file);
+					continue;
+				}
+				const s = ctx.standing(r);
+				const backing = {
+					text,
+					type: r.type,
+					id: r.id,
+					...r.node ? { node: r.node } : {},
+					state: s.state,
+					why: s.causes.map((c) => c.text)
+				};
+				standings.set(backing, s);
+				beat.backing.push(backing);
+			}
+			story.beats.push(beat);
+		}
+		for (const b of story.beats) if (b.next && !seen.has(b.next)) err("reference", `Beat "${b.ref}" leads to "${b.next}", which is not a beat of story "${id}".`, b.ref, file);
+		for (const b of story.beats) {
+			if (!b.claim) continue;
+			if (!b.backs.length) {
+				b.state = "unchecked";
+				b.why = ["it names nothing that backs it"];
+				warn("bare-claim", `Beat "${b.ref}" claims "${b.claim}" and names nothing that backs it. Add "backs:" with the node, interface, link, requirement or flow that makes it true, or accept the warning in system.yaml with a reason.`, b.ref, file);
+				continue;
+			}
+			const states = b.backing.map((x) => x.state);
+			if (b.backing.length < b.backs.length) states.push("unchecked");
+			b.state = worst(states);
+			b.why = b.backing.filter((x) => x.state !== "backed").flatMap((x) => x.why);
+			if (b.state !== "unbacked") continue;
+			const own = [b.change ?? story.change, b.modify].filter((x) => !!x && isOpen(ctx.changeState(x)));
+			const causes = b.backing.filter((x) => x.state === "unbacked").flatMap((x) => standings.get(x)?.causes ?? []);
+			if (own.length > 0 && causes.length > 0 && causes.every((c) => c.under && own.includes(c.under))) continue;
+			const lines = b.backing.filter((x) => x.state === "unbacked").flatMap((x) => x.why);
+			warn("unbacked-claim", `Beat "${b.ref}" claims "${b.claim}", but the system does not stand behind it yet: ${lines.slice(0, 4).join("; ")}${lines.length > 4 ? "; …" : ""}. Reword the claim, or build what backs it first.`, b.ref, file, lines);
+		}
+		stories.push(story);
+	}
+	return {
+		stories,
+		problems
+	};
+}
+/** The line a person approves for a beat: its claim and what backs it, as written. */
+function beatLine(b) {
+	return `beat ${b.ref}${b.claim ? `: "${b.claim}"` : ""}${b.backs.length ? ` backed by ${b.backs.join(", ")}` : ""}`;
+}
+/** The line a person approves for what a change expects of a beat. */
+function expectLine(e) {
+	return `expect ${e.beat}: "${e.text}"`;
 }
 // src/style.ts
 /** Every colour a palette can set, by its name in system.yaml. Each is a CSS variable in the viewer. */
@@ -23576,7 +23789,8 @@ function getValidators() {
 		shapes: get("shapes"),
 		flow: get("flow"),
 		change: get("change"),
-		tech: get("tech")
+		tech: get("tech"),
+		story: get("story")
 	};
 	return validators;
 }
@@ -23868,7 +24082,11 @@ function compile$1(root, opts = {}) {
 				built: 0,
 				reqTotal: 0,
 				reqVerified: 0
-			}
+			},
+			...Array.isArray(data.expects) && data.expects.length ? { expects: data.expects.filter((e) => e && typeof e.beat === "string").map((e) => ({
+				beat: e.beat,
+				text: String(e.text ?? "")
+			})) } : {}
 		});
 		if (data.doc && !fs.existsSync(path.join(root, data.doc))) warn("reference", `Change doc "${data.doc}" does not exist.`, id, rel(abs));
 	}
@@ -25105,8 +25323,154 @@ function compile$1(root, opts = {}) {
 		links: linkRefs,
 		shapes: new Map([...shapes.values()].map((sh) => [sh.id, sh.fields.map((f) => f.name)])),
 		flows: new Set(flows.map((f) => f.id)),
-		changes: new Set(changes.keys())
+		changes: new Set(changes.keys()),
+		stories: /* @__PURE__ */ new Set(),
+		beats: /* @__PURE__ */ new Set()
 	};
+	const addedBy = (n) => {
+		for (let cur = n; cur; cur = cur.parent ? nodes.get(cur.parent) : void 0) if (cur.change) return cur.change;
+	};
+	const stories = collectStoriesHere();
+	for (const st of stories) {
+		refIx.stories.add(st.id);
+		for (const b of st.beats) refIx.beats.add(b.ref);
+	}
+	function collectStoriesHere() {
+		const openBy = (id) => id && open(id) && changes.get(id)?.state !== "dropped" ? id : void 0;
+		const nodeStanding = (n) => {
+			const by = openBy(addedBy(n));
+			switch (n.status) {
+				case "built":
+				case "verified": return {
+					state: "backed",
+					causes: []
+				};
+				case "planned": return {
+					state: "unbacked",
+					causes: [{
+						text: `${n.id} is planned${by ? ` by change "${by}"` : `: ${n.statusWhy}`}`,
+						under: by
+					}]
+				};
+				case "building": return {
+					state: "unbacked",
+					causes: [{
+						text: `${n.id} is still being built${by ? ` by change "${by}"` : ""}`,
+						under: by
+					}]
+				};
+				case "retiring": return {
+					state: "unbacked",
+					causes: [{ text: `${n.id} is being retired${n.retire ? ` by change "${n.retire}"` : ""}` }]
+				};
+				default: return {
+					state: "unbacked",
+					causes: [{ text: `${n.id} is ${n.status}: ${n.statusWhy}` }]
+				};
+			}
+		};
+		/** Built, and the code shows it: the two things an interface or a link needs to back a claim. */
+		const declaredStanding = (what, status, retire, change, evidence, owners, reader) => {
+			if (status === "retiring") return {
+				state: "unbacked",
+				causes: [{ text: `${what} is being retired${retire ? ` by change "${retire}"` : ""}` }]
+			};
+			const behind = owners.map(nodeStanding).filter((x) => x.state === "unbacked");
+			if (status === "planned") {
+				const by = openBy(change) ?? behind.flatMap((x) => x.causes).find((c) => c.under)?.under;
+				return {
+					state: "unbacked",
+					causes: [{
+						text: `${what} is planned${by ? ` by change "${by}"` : ""}`,
+						under: by
+					}]
+				};
+			}
+			if (behind.length) return {
+				state: "unbacked",
+				causes: behind.flatMap((x) => x.causes)
+			};
+			if (evidence === "unseen") return {
+				state: "unbacked",
+				causes: [{ text: `${what} is declared and not seen in the code` }]
+			};
+			if (evidence === "seen") return {
+				state: "backed",
+				causes: []
+			};
+			return {
+				state: "unchecked",
+				causes: [{ text: `${what}: nothing armature reads in the code of ${reader} shows it` }]
+			};
+		};
+		const linkStanding = (e) => declaredStanding(`link ${e.ref ?? e.id}`, e.status, e.retire, e.change, e.evidence, [nodes.get(e.from), nodes.get(e.to)], e.owner);
+		const standing = (r) => {
+			if (r.type === "node") return nodeStanding(nodes.get(r.id));
+			if (r.type === "interface") {
+				const i = ifaces.get(r.id);
+				return declaredStanding(`interface ${i.ref}`, i.status, i.retire, i.change, i.evidence, [nodes.get(i.node)], i.node);
+			}
+			if (r.type === "link") return linkStanding(edges.find((e) => e.id === linkRefs.get(r.id)));
+			if (r.type === "requirement") {
+				const q = reqs.get(r.id);
+				if (q.state === "verified") return {
+					state: "backed",
+					causes: []
+				};
+				if (q.state === "failing") return {
+					state: "unbacked",
+					causes: [{ text: `requirement ${q.ref} is failing` }]
+				};
+				return {
+					state: "unchecked",
+					causes: [{ text: `requirement ${q.ref} is unverified${named(q) ? ": no current test report verifies it" : ": no test names it"}` }]
+				};
+			}
+			if (r.type === "flow") {
+				const f = flows.find((x) => x.id === r.id);
+				const by = openBy(f.change);
+				if (by) return {
+					state: "unbacked",
+					causes: [{
+						text: `flow ${f.id} is planned by change "${by}"`,
+						under: by
+					}]
+				};
+				const parts = [...new Set(f.steps.map((st) => st.edge).filter((x) => !!x))].map((id) => linkStanding(edges.find((e) => e.id === id)));
+				if (!parts.length) return {
+					state: "unchecked",
+					causes: [{ text: `flow ${f.id} walks no declared link` }]
+				};
+				const state = worst(parts.map((x) => x.state));
+				const causes = parts.filter((x) => x.state === state).flatMap((x) => x.causes).map((c) => ({
+					...c,
+					text: `flow ${f.id}: ${c.text}`
+				}));
+				return {
+					state,
+					causes: [...new Map(causes.map((c) => [c.text, c])).values()]
+				};
+			}
+			return {
+				state: "unchecked",
+				causes: []
+			};
+		};
+		const named = (q) => q.tests.length > 0 || q.match.length > 0 || proof.has(q.ref);
+		const resolveStory = (text) => resolveRef(refIx, text);
+		const { stories: found, problems: storyProblems } = collectStories({
+			root,
+			dir: mdir,
+			files: repo.files,
+			load: (abs) => loadYaml(abs, "story"),
+			resolve: resolveStory,
+			standing,
+			changeState: (id) => changes.get(id)?.state
+		});
+		for (const p of storyProblems) if (p.level === "error") err(p.code, p.message, p.ref, p.file);
+		else warn(p.code, p.message, p.ref, p.file, p.items);
+		return found;
+	}
 	const COVERABLE = [
 		"interface",
 		"link",
@@ -25127,9 +25491,6 @@ function compile$1(root, opts = {}) {
 		}
 		q.covers = out;
 	}
-	const addedBy = (n) => {
-		for (let cur = n; cur; cur = cur.parent ? nodes.get(cur.parent) : void 0) if (cur.change) return cur.change;
-	};
 	const join = (list, item, what, tags) => {
 		for (const [how, id] of [
 			["add", tags.change],
@@ -25152,6 +25513,19 @@ function compile$1(root, opts = {}) {
 	for (const q of reqs.values()) join((c) => c.requirements, q.ref, `requirement ${q.ref}`, q);
 	for (const sh of shapes.values()) join((c) => c.shapes, sh.id, `shape ${sh.id}`, sh);
 	for (const f of flows) join((c) => c.flows, f.id, `flow ${f.id}`, f);
+	for (const st of stories) {
+		join((c) => c.stories ??= [], st.id, `story ${st.id}`, st);
+		for (const b of st.beats) join((c) => c.beats ??= [], b.ref, beatLine(b), {
+			change: b.change ?? st.change,
+			modify: b.modify,
+			retire: b.retire ?? st.retire
+		});
+	}
+	const beatRefs = new Set(stories.flatMap((st) => st.beats.map((b) => b.ref)));
+	for (const c of changes.values()) for (const e of c.expects ?? []) {
+		if (!beatRefs.has(e.beat)) err("reference", `Change "${c.id}" expects something of "${e.beat}", which is not a beat. Write it as story/beat.`, c.id, `${mdir}/changes/${c.id}.yaml`);
+		c.elements.push(`add ${expectLine(e)}`);
+	}
 	const named = /* @__PURE__ */ new Set();
 	{
 		for (const q of reqs.values()) if (q.tests.length || q.match.length || proof.has(q.ref) || q.confirmed) named.add(q.ref);
@@ -25386,6 +25760,7 @@ function compile$1(root, opts = {}) {
 		edges,
 		shapes: [...shapes.values()].sort((a, b) => a.id.localeCompare(b.id)),
 		flows,
+		stories,
 		changes: [...changes.values()].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
 		problems,
 		unowned: unowned.slice(0, 300),
@@ -25619,6 +25994,13 @@ function orientText(g, compact) {
 		const shownFlows = compact ? g.flows.slice(0, 10) : g.flows;
 		for (const f of shownFlows) out.push(`- ${f.id}: ${f.headline}`);
 		if (shownFlows.length < g.flows.length) out.push(`- and ${g.flows.length - shownFlows.length} more: ${g.flows.slice(shownFlows.length).map((f) => f.id).join(", ")}`);
+	}
+	const stories = g.stories ?? [];
+	if (stories.length) {
+		out.push("");
+		out.push("## Stories (pages, and what they claim)");
+		for (const st of stories.slice(0, compact ? 8 : stories.length)) out.push(`- ${st.id}: ${st.headline || st.title}${storyCounts(st)}`);
+		if (compact && stories.length > 8) out.push(`- and ${stories.length - 8} more: ${stories.slice(8).map((st) => st.id).join(", ")}`);
 	}
 	const openChanges = g.changes.filter((c) => c.state === "proposed" || c.state === "approved");
 	if (openChanges.length) {
@@ -25857,6 +26239,8 @@ function show(g, ref, depth = 1) {
 	}
 	if (r.type === "flow") return showFlow(g, ix.flows.get(r.id)) + also;
 	if (r.type === "change") return showChange(g, ix.changes.get(r.id)) + also;
+	if (r.type === "story") return showStory(g.stories.find((st) => st.id === r.id)) + also;
+	if (r.type === "beat") return beatBlock(beatOf(g, r.id), true).join("\n");
 	return nodeCard(g, ix.nodes.get(r.id), depth).join("\n") + also;
 }
 function showFlow(g, f) {
@@ -25875,6 +26259,100 @@ function showFlow(g, f) {
 		for (const q of reqs) out.push(`    ${reqLine(q)}`);
 	}
 	return out.join("\n");
+}
+var STATE_MARK = {
+	backed: "backed",
+	unbacked: "UNBACKED",
+	unchecked: "unchecked"
+};
+function beatOf(g, ref) {
+	return (g.stories ?? []).flatMap((st) => st.beats).find((b) => b.ref === ref);
+}
+/** How many of a story's claims stand: " (4 beats, 1 unbacked, 1 unchecked)". */
+function storyCounts(st) {
+	const claims = st.beats.filter((b) => b.state);
+	const un = claims.filter((b) => b.state === "unbacked").length;
+	const uc = claims.filter((b) => b.state === "unchecked").length;
+	return ` (${st.beats.length} beat${st.beats.length === 1 ? "" : "s"}${un ? `, ${un} unbacked` : ""}${uc ? `, ${uc} unchecked` : ""})`;
+}
+function backingLine(x) {
+	return `${x.type} ${x.id} [${STATE_MARK[x.state]}]${x.why.length ? `: ${x.why.join("; ")}` : ""}`;
+}
+/** One beat: its question, its claim and the state of the claim, and what backs it. */
+function beatBlock(b, full) {
+	const out = [`${full ? "beat " : ""}${b.ref}${b.state ? ` [${STATE_MARK[b.state]}]` : ""}`];
+	const pad = "  ";
+	if (b.asks) out.push(`${pad}asks: ${b.asks}`);
+	if (b.claim) out.push(`${pad}claim: ${b.claim}`);
+	else out.push(`${pad}no claim: nothing to check`);
+	if (b.proof) out.push(`${pad}proof: ${b.proof}`);
+	if (b.backing.length) {
+		out.push(`${pad}backed by:`);
+		for (const x of b.backing) out.push(`${pad}  ${backingLine(x)}`);
+	} else if (b.claim) out.push(`${pad}backed by: nothing named, so the claim is unchecked`);
+	if (b.renders.length) out.push(`${pad}renders: ${b.renders.join(", ")}${b.files.length && b.files.join(", ") !== b.renders.join(", ") ? ` (${b.files.length} file${b.files.length === 1 ? "" : "s"})` : ""}`);
+	if (b.next) out.push(`${pad}leads to: ${b.story}/${b.next}`);
+	if (b.change) out.push(`${pad}change: ${b.change}`);
+	if (b.modify) out.push(`${pad}being altered by change: ${b.modify}`);
+	if (b.retire) out.push(`${pad}being retired by change: ${b.retire}`);
+	return out;
+}
+function showStory(st) {
+	const out = [`story ${st.id}: ${st.title}${storyCounts(st)}`];
+	if (st.headline) out.push(`  headline: ${st.headline}`);
+	if (st.audience) out.push(`  audience: ${st.audience}`);
+	if (st.goal) out.push(`  goal: ${st.goal}`);
+	if (st.change) out.push(`  change: ${st.change}`);
+	if (st.modify) out.push(`  being altered by change: ${st.modify}`);
+	if (st.retire) out.push(`  being retired by change: ${st.retire}`);
+	out.push(`  file: ${st.file}`);
+	st.beats.forEach((b, i) => {
+		const [first, ...rest] = beatBlock(b, false);
+		out.push(`  ${i + 1}. ${first}`, ...rest.map((l) => `     ${l.trimStart()}`));
+	});
+	return out.join("\n");
+}
+/** What "armature stories" prints: every story with the state of each beat's claim. */
+function storiesText(g) {
+	const stories = g.stories ?? [];
+	if (!stories.length) return `No stories. A story is a page told in order: one file per page in ${g.system.dir}/stories/, with its beats, each beat's claim and what backs it.`;
+	const out = [];
+	for (const st of stories) {
+		out.push(`${st.id}: ${st.title}${storyCounts(st)}`);
+		for (const b of st.beats) {
+			const claim = b.claim ? `: ${b.claim}` : " (no claim)";
+			out.push(`  [${b.state ? STATE_MARK[b.state] : "-"}] ${b.ref}${claim}`);
+			for (const w of b.state && b.state !== "backed" ? b.why : []) out.push(`      ${w}`);
+		}
+	}
+	return out.join("\n");
+}
+/**
+* What "armature stories --json" prints: the manifest a page's build reads. Every story, its beats in
+* order and the files each renders, and the commit. Nothing else from the model.
+*/
+function storiesJson(g) {
+	const manifest = {
+		commit: g.snapshot?.commit ?? null,
+		stories: (g.stories ?? []).map((st) => ({
+			id: st.id,
+			title: st.title,
+			file: st.file,
+			beats: st.beats.map((b) => ({
+				id: b.id,
+				ref: b.ref,
+				files: b.files
+			}))
+		}))
+	};
+	return JSON.stringify(manifest, null, 2);
+}
+/** The beats that lean on what is being changed, for impact. */
+function beatsLeaning(g, out, hit) {
+	const beats = (g.stories ?? []).flatMap((st) => st.beats).filter((b) => b.backing.some(hit));
+	if (!beats.length) return;
+	out.push("  beats whose claims it backs (the page may promise less once this changes):");
+	for (const b of beats) out.push(`    ${b.ref}${b.state ? ` [${STATE_MARK[b.state]}]` : ""}: ${b.claim}`);
 }
 function showChange(g, c) {
 	const ix = index(g);
@@ -25905,6 +26383,18 @@ function showChange(g, c) {
 	}
 	if (c.shapes.length) out.push(`  shapes: ${c.shapes.join(", ")}`);
 	if (c.flows.length) out.push(`  flows: ${c.flows.join(", ")}`);
+	if (c.stories?.length) out.push(`  stories: ${c.stories.join(", ")}`);
+	if (c.beats?.length) {
+		out.push("  beats:");
+		for (const ref of c.beats) {
+			const b = beatOf(g, ref);
+			if (b) out.push(`    ${b.ref}${b.state ? ` [${STATE_MARK[b.state]}]` : ""}${b.claim ? `: ${b.claim}` : ""}`);
+		}
+	}
+	if (c.expects?.length) {
+		out.push("  expects:");
+		for (const e of c.expects) out.push(`    ${e.beat}: ${e.text}`);
+	}
 	if (c.requirements.length) {
 		out.push("  requirements:");
 		for (const r of c.requirements) {
@@ -25987,6 +26477,8 @@ function impact(g, ref, depth = 3) {
 		if (flows.length) out.push(`  flows: ${flows.map((f) => f.id).join(", ")}`);
 		if (i.auth || i.only?.length) out.push(`  Must hold: ${[i.auth ? `auth ${i.auth}` : "", i.only?.length ? `only ${i.only.join(", ")} may ${i.holds ? "write" : "use"} it` : ""].filter(Boolean).join("; ")}`);
 		covered(i.ref);
+		const linkRefs = new Set(users.map((e) => e.ref).filter(Boolean));
+		beatsLeaning(g, out, (x) => x.type === "interface" && x.id === i.ref || x.type === "link" && linkRefs.has(x.id) || x.type === "flow" && flows.some((f) => f.id === x.id));
 		docsNaming(g, out, (x) => x.type === "interface" && x.id === i.ref);
 		if (out.length === 1) out.push("  nothing declared.");
 		return out.join("\n");
@@ -25998,12 +26490,21 @@ function impact(g, ref, depth = 3) {
 		const flows = g.flows.filter((f) => f.steps.some((s) => s.edge === e.id));
 		if (flows.length) out.push(`  flows: ${flows.map((f) => f.id).join(", ")}`);
 		covered(r.id);
+		beatsLeaning(g, out, (x) => x.type === "link" && x.id === r.id || x.type === "flow" && flows.some((f) => f.id === x.id));
 		docsNaming(g, out, (x) => x.type === "link" && x.id === r.id);
 		return out.join("\n");
 	}
 	if (r.type !== "node") {
 		out.push(`Changing ${r.type} ${r.id} touches:`);
 		if (r.type === "flow") covered(r.id);
+		if (r.type === "flow" || r.type === "requirement") beatsLeaning(g, out, (x) => x.type === r.type && x.id === r.id);
+		if (r.type === "story" || r.type === "beat") {
+			const beats = r.type === "story" ? g.stories.find((st) => st.id === r.id).beats : [beatOf(g, r.id)];
+			const files = [...new Set(beats.flatMap((b) => b.files))];
+			if (files.length) out.push(`  files that draw it: ${files.join(", ")}`);
+			const expecting = g.changes.filter((c) => c.expects?.some((e) => beats.some((b) => b.ref === e.beat)));
+			if (expecting.length) out.push(`  changes that expect something of it: ${expecting.map((c) => `${c.id} [${c.state}]`).join(", ")}`);
+		}
 		docsNaming(g, out, (x) => x.type === r.type && x.id === r.id);
 		if (out.length === 1) out.push("  nothing declared.");
 		return out.join("\n");
@@ -26047,6 +26548,7 @@ function impact(g, ref, depth = 3) {
 		out.push("  requirements that must keep holding:");
 		for (const q of reqs) out.push(`    ${reqLine(q)}`);
 	}
+	beatsLeaning(g, out, (x) => !!x.node && inside(x.node) || x.type === "flow" && flows.some((f) => f.id === x.id));
 	const hold = mustHold(g, g.nodes.filter((x) => inside(x.id)).map((x) => x.id));
 	if (hold.length) out.push("  Must hold (check, approval and the gate refuse work that breaks a boundary, an auth, an allow-list or the data policy):", ...hold.map((l) => `  ${l}`));
 	docsNaming(g, out, (x) => !!x.node && inside(x.node));
@@ -26684,10 +27186,30 @@ function declared(g) {
 		steps: f.steps.map((s) => s.text.trim()).join(" ; "),
 		...tags(f)
 	}));
+	for (const st of g.stories ?? []) {
+		out.set(`story ${st.id}`, drop({
+			title: st.title,
+			headline: st.headline,
+			audience: st.audience ?? "",
+			goal: st.goal ?? "",
+			beats: st.beats.map((b) => b.id).join(", "),
+			...tags(st)
+		}));
+		for (const b of st.beats) out.set(`beat ${b.ref}`, drop({
+			claim: b.claim ?? "",
+			backs: join(b.backs),
+			asks: b.asks ?? "",
+			proof: b.proof ?? "",
+			renders: join(b.renders),
+			next: b.next ?? "",
+			...tags(b)
+		}));
+	}
 	for (const c of g.changes) out.set(`change ${c.id}`, drop({
 		title: c.title,
 		state: c.state,
-		after: join(c.after)
+		after: join(c.after),
+		expects: (c.expects ?? []).map((e) => `${e.beat}: ${e.text}`).join(" | ")
 	}));
 	return out;
 }
@@ -26801,6 +27323,8 @@ var ORDER = [
 	"link",
 	"shape",
 	"flow",
+	"story",
+	"beat",
 	"requirement",
 	"change"
 ];
@@ -26814,6 +27338,8 @@ function summary(what, f) {
 	if (kind === "shape") return `${what}: ${Object.keys(f).filter((k) => k.startsWith("field ")).map((k) => k.slice(6)).join(", ") || "no fields"}`;
 	if (kind === "flow") return `${what}: ${f.headline ?? ""}`;
 	if (kind === "requirement") return `${what}: ${f.text ?? ""}`;
+	if (kind === "story") return `${what}: ${f.headline ?? f.title ?? ""}`;
+	if (kind === "beat") return `${what}${f.claim ? `: "${f.claim}"` : " (no claim)"}${f.backs ? ` backed by ${f.backs}` : ""}`;
 	return `${what} [${f.state}] ${f.title ?? ""}`;
 }
 function diffText(d) {
@@ -26895,6 +27421,12 @@ var Rewriter = class {
 	change(text) {
 		return this.ren.type === "change" && text === this.ren.from ? this.ren.to : text;
 	}
+	/** story/beat: a renamed story takes its beats along. */
+	beat(text) {
+		if (this.ren.type === "beat" && text === this.ren.from) return this.ren.to;
+		if (this.ren.type === "story" && text.startsWith(`${this.ren.from}/`)) return `${this.ren.to}${text.slice(this.ren.from.length)}`;
+		return text;
+	}
 	/** Any reference, as documents and `covers:` write them. */
 	any(text) {
 		if (text.includes("#")) return this.part(text, "#", "interface");
@@ -26906,13 +27438,15 @@ var Rewriter = class {
 				"node",
 				"shape",
 				"flow",
-				"change"
+				"change",
+				"story"
 			].includes(kind) && !this.ix.reqs.has(`${findNode(this.oldIds, kind).id}:${name}`)) {
 				if (kind === "node") return `node:${this.node(name)}`;
 				return `${kind}:${this.ren.type === kind && name === this.ren.from ? this.ren.to : name}`;
 			}
 			return this.part(text, ":", "requirement");
 		}
+		if (text.includes("/")) return this.beat(text);
 		const r = resolveRef(this.ix, text);
 		if (!r) return text;
 		if (r.type === "node") return this.node(text);
@@ -26929,7 +27463,7 @@ var Rewriter = class {
 		const m = text.match(/^(\w+) (\w+) (\S+)(.*)$/);
 		if (!m) return text;
 		const [, how, kind, ref, rest] = m;
-		return `${how} ${kind} ${kind === "node" ? this.mapNode(ref) : kind === "interface" ? this.part(ref, "#", "interface") : kind === "requirement" ? this.part(ref, ":", "requirement") : kind === "link" ? !ref.includes(">") ? this.part(ref, "~", "link") : ref.split(">").map((p, i) => i === 1 ? p : this.target(p.replace(/~\d+$/, "")) + (p.match(/~\d+$/)?.[0] ?? "")).join(">") : kind === "shape" ? this.shape(ref) : this.ren.type === kind && ref === this.ren.from ? this.ren.to : ref}${rest}`;
+		return `${how} ${kind} ${kind === "node" ? this.mapNode(ref) : kind === "interface" ? this.part(ref, "#", "interface") : kind === "requirement" ? this.part(ref, ":", "requirement") : kind === "link" ? !ref.includes(">") ? this.part(ref, "~", "link") : ref.split(">").map((p, i) => i === 1 ? p : this.target(p.replace(/~\d+$/, "")) + (p.match(/~\d+$/)?.[0] ?? "")).join(">") : kind === "shape" ? this.shape(ref) : kind === "story" ? this.ren.type === "story" && ref === this.ren.from ? this.ren.to : ref : kind === "beat" || kind === "expect" ? this.beat(ref.replace(/:$/, "")) + (ref.endsWith(":") ? ":" : "") : this.ren.type === kind && ref === this.ren.from ? this.ren.to : ref}${kind === "beat" ? rest.replace(/ backed by (.+)$/, (_m, list) => ` backed by ${list.split(", ").map((x) => this.any(x)).join(", ")}`) : rest}`;
 	}
 };
 /** The keys above a scalar in a YAML document, outermost first. A value's own key is the last. */
@@ -26975,7 +27509,15 @@ function rewriteYaml(text, kind, rw, ren, self) {
 			if (last === "steps" || last === "step") set(node, rw.step(v));
 			return;
 		}
-		if (kind === "change") return;
+		if (kind === "change") {
+			if (keys.includes("expects") && last === "beat") set(node, rw.beat(v));
+			return;
+		}
+		if (kind === "story") {
+			if (last === "backs" || last === "goal") return set(node, rw.any(v));
+			if (ren.type === "beat" && keys.includes("beats") && (last === "id" || last === "next") && `${self}/${v}` === ren.from) set(node, ren.to.slice(ren.to.indexOf("/") + 1));
+			return;
+		}
 		if (kind === "system" && keys[0] === "data" && last === "leaves") return set(node, rw.node(v));
 		const here = kind === "system" ? inlineNodeOf(trail) : self;
 		if (kind === "system" && !here) return;
@@ -27038,7 +27580,9 @@ var NAMES = {
 	requirement: "requirement",
 	shape: "shape",
 	flow: "flow",
-	change: "change"
+	change: "change",
+	story: "story",
+	beat: "beat"
 };
 /** What `to` must look like for each kind of thing, and the full reference it makes. Returns an error text or the target. */
 function targetFor(g, ix, type, from, to) {
@@ -27053,15 +27597,19 @@ function targetFor(g, ix, type, from, to) {
 	}
 	if (type === "shape") return /^[A-Z][A-Za-z0-9]*$/.test(to) ? taken(`shape:${to}`) ?? { to } : `"${to}" is not a shape name: PascalCase letters and digits.`;
 	if (!SLUG.test(to)) return `"${to}" is not a valid name: lowercase letters, digits and dashes.`;
-	if (type === "flow" || type === "change") return taken(`${type}:${to}`) ?? { to };
+	if (type === "flow" || type === "change" || type === "story") return taken(`${type}:${to}`) ?? { to };
+	if (type === "beat") {
+		const full = `${from.slice(0, from.indexOf("/"))}/${to}`;
+		return ix.beats.has(full) && full !== from ? `"${full}" already exists.` : { to: full };
+	}
 	const sep = type === "interface" ? "#" : type === "link" ? "~" : ":";
 	const full = `${from.slice(0, from.indexOf(sep))}${sep}${to}`;
 	return taken(full) ?? { to: full };
 }
 /**
 * Renames a node (or moves it: the new id is its full dotted path), an interface, a named link,
-* a requirement, a shape, a flow or a change, and rewrites every reference. `to` is the new name
-* alone, except for a node, where it is the whole new id.
+* a requirement, a shape, a flow, a change, a story or a beat, and rewrites every reference. `to` is
+* the new name alone (for a beat, without its story), except for a node, where it is the whole new id.
 */
 function rename(root, from, to) {
 	const g = compile$1(root);
@@ -27114,6 +27662,7 @@ function rename(root, from, to) {
 	each(yamlIn(path.join(arch, "flows")), "flow", () => null);
 	each(yamlIn(path.join(arch, "shapes")), "shapes", () => null);
 	each(yamlIn(path.join(arch, "changes")), "change", () => null);
+	each(yamlIn(path.join(arch, "stories")), "story", (abs) => path.basename(abs).replace(/\.ya?ml$/, ""));
 	for (const d of g.docs) {
 		const abs = path.join(root, d.path);
 		let text;
@@ -27157,8 +27706,8 @@ function rename(root, from, to) {
 		const newBase = path.join(arch, "nodes", ...ren.to.split("."));
 		for (const ext of [".yaml", ".yml"]) move(`${oldBase}${ext}`, `${newBase}${ext}`);
 		move(oldBase, newBase);
-	} else if (r.type === "flow" || r.type === "change") {
-		const dir = path.join(arch, r.type === "flow" ? "flows" : "changes");
+	} else if (r.type === "flow" || r.type === "change" || r.type === "story") {
+		const dir = path.join(arch, r.type === "flow" ? "flows" : r.type === "change" ? "changes" : "stories");
 		for (const ext of [".yaml", ".yml"]) {
 			const a = path.join(dir, `${ren.from}${ext}`);
 			if (!fs.existsSync(a)) continue;
@@ -45826,7 +46375,7 @@ async function runMcp(rootFlag) {
 		inputSchema: {}
 	}, run((root) => orient(compile(root))));
 	server.registerTool("show", {
-		description: "Full detail for one element of the architecture model. ref is a node id (billing), an interface (billing#charge), a named link (billing~refund-card), a shape (ChargeJob), a requirement (billing:no-double-charge), a flow id or a change id. A name that means several things takes the kind in front: flow:checkout, change:checkout, node:checkout. depth 2 includes child nodes.",
+		description: "Full detail for one element of the architecture model. ref is a node id (billing), an interface (billing#charge), a named link (billing~refund-card), a shape (ChargeJob), a requirement (billing:no-double-charge), a flow id, a change id, a story (a page told in order) or one of its beats (pricing/refund), with the state of its claim. A name that means several things takes the kind in front: flow:checkout, change:checkout, node:checkout, story:pricing. depth 2 includes child nodes.",
 		inputSchema: {
 			ref: string(),
 			depth: number().int().min(1).max(4).optional()
@@ -45837,7 +46386,7 @@ async function runMcp(rootFlag) {
 		inputSchema: { file: string() }
 	}, async ({ file }) => run((root) => where(compile(root), file))());
 	server.registerTool("impact", {
-		description: "What depends on a node, an interface (node#interface), a named link (node~link) or a shape: the links, flows, requirements and documents a change would touch, the shapes that embed a shape, and for a node what lies further along the data. depth is how many links away to look (default 3).",
+		description: "What depends on a node, an interface (node#interface), a named link (node~link) or a shape: the links, flows, requirements and documents a change would touch, the beats of stories whose claims it backs (what a page promises on its strength), the shapes that embed a shape, and for a node what lies further along the data. depth is how many links away to look (default 3).",
 		inputSchema: {
 			ref: string(),
 			depth: number().int().min(1).max(8).optional()
@@ -45982,15 +46531,19 @@ var HELP = `armature: read, check and view the architecture model in armature/
 
 Reading
   armature orient                  Short digest of the whole system
-  armature show <ref> [--depth n]  A node, node#interface, node~link, Shape, node:requirement, flow or change.
-                                A name that means several things takes the kind in front: flow:checkout
+  armature show <ref> [--depth n]  A node, node#interface, node~link, Shape, node:requirement, flow, change,
+                                story or story/beat. A name that means several things takes the kind in
+                                front: flow:checkout, story:pricing
   armature where <file>            The node that owns a file, with its rules
-  armature impact <ref> [--depth n]   What depends on a node, interface, link or shape, and what lies further along the data
+  armature impact <ref> [--depth n]   What depends on a node, interface, link or shape, what lies further along the data,
+                                and the beats of stories whose claims it backs
   armature path <node> <node>      How data gets from one node to another along the declared links
   armature trace <Shape|@tag>      Where a shape, or every field tagged @pii, is held and where it leaves the system
   armature surface [change]        Entry points and their auth, sensitive data leaving the system, secrets;
                                 with a change, only what that change adds
   armature diff [git-ref] [--json] What the model declares now against a commit or branch (default HEAD)
+  armature stories [--json]        Every story with the state of each beat's claim; --json prints the manifest a
+                                page's build reads: the stories, their beats in order and the files each renders
   armature status                  Counts per status, changes, todos
   armature docs [ref] [--loose]    Plans and documents about a node, shape, flow or change, or the whole library;
                                 --loose lists documents not yet tied to the model
@@ -46036,7 +46589,7 @@ Checking
 Changing the model
   armature approve <change> [--by name]   Approve a change and record who approved which elements. A person runs this
   armature rename <ref> <new>      Rename a node (new is its full id, so this also moves it), interface, link,
-                                requirement, shape, flow or change, and rewrite every reference to it
+                                requirement, shape, flow, change, story or beat, and rewrite every reference to it
 
 Viewing
   armature view [--port n] [--github] [--idle min]  Local diagram with live reload (--idle: stop after min minutes with no page open)
@@ -46160,6 +46713,11 @@ async function main() {
 			if (!args[0]) return fail("Usage: armature impact <ref> [--depth n]");
 			console.log(impact(compile$1(root), args[0], Number(flags.depth) || 3));
 			return;
+		case "stories": {
+			const g = compile$1(root);
+			console.log(flags.json ? storiesJson(g) : storiesText(g));
+			return;
+		}
 		case "path":
 			if (!args[1]) return fail("Usage: armature path <node> <node>");
 			console.log(pathText(compile$1(root), args[0], args[1]));

@@ -767,6 +767,94 @@
         }
       }
     },
+    "beat": {
+      "type": "object",
+      "required": [
+        "id"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "renders": {
+          "$ref": "#/$defs/strings",
+          "description": "The files that draw the beat. A glob matches several."
+        },
+        "asks": {
+          "type": "string",
+          "description": "The question a reader has at this point."
+        },
+        "claim": {
+          "type": "string",
+          "description": "What the page says here about the system."
+        },
+        "proof": {
+          "type": "string",
+          "description": "What the page shows to prove it."
+        },
+        "backs": {
+          "$ref": "#/$defs/strings",
+          "description": "The nodes, interfaces, links, requirements or flows that make the claim true."
+        },
+        "next": {
+          "$ref": "#/$defs/slug",
+          "description": "The beat a reader is led to, when it is not the next one in the file."
+        },
+        "change": {
+          "type": "string"
+        },
+        "modify": {
+          "type": "string"
+        },
+        "retire": {
+          "type": "string"
+        }
+      }
+    },
+    "story": {
+      "type": "object",
+      "required": [
+        "title",
+        "beats"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/slug"
+        },
+        "title": {
+          "type": "string"
+        },
+        "headline": {
+          "type": "string",
+          "description": "What the reader learns, in one sentence."
+        },
+        "audience": {
+          "type": "string"
+        },
+        "goal": {
+          "type": "string",
+          "description": "The action the story leads to: a reference into the model."
+        },
+        "beats": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/beat"
+          }
+        },
+        "change": {
+          "type": "string"
+        },
+        "modify": {
+          "type": "string"
+        },
+        "retire": {
+          "type": "string"
+        }
+      }
+    },
     "change": {
       "type": "object",
       "required": [
@@ -813,6 +901,27 @@
         "after": {
           "$ref": "#/$defs/strings",
           "description": "Changes that must be done before this one."
+        },
+        "expects": {
+          "type": "array",
+          "description": "What the change expects of the beats it touches, one sentence each. Approved with the change.",
+          "items": {
+            "type": "object",
+            "required": [
+              "beat",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "beat": {
+                "type": "string",
+                "description": "story/beat"
+              },
+              "text": {
+                "type": "string"
+              }
+            }
+          }
         }
       }
     },

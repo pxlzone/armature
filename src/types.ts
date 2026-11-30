@@ -190,7 +190,7 @@ export type DocKind = 'plan' | 'decision' | 'guide' | 'runbook' | 'review' | 're
 
 export const DOC_KINDS: DocKind[] = ['plan', 'decision', 'guide', 'runbook', 'review', 'research', 'note'];
 
-export type DocRefType = 'node' | 'interface' | 'link' | 'requirement' | 'shape' | 'flow' | 'change';
+export type DocRefType = 'node' | 'interface' | 'link' | 'requirement' | 'shape' | 'flow' | 'change' | 'story' | 'beat';
 
 /** One element of the model that a document names, in its header or as [[reference]] in its text. */
 export interface DocRef {
@@ -476,6 +476,69 @@ export interface Flow {
   requirements: string[];
 }
 
+/** Whether the system stands behind a beat's claim. Computed from the status of what it names, never typed. */
+export type ClaimState = 'backed' | 'unbacked' | 'unchecked';
+
+/** One entry of a beat's `backs`, resolved, with what its status gives the claim. */
+export interface Backing {
+  /** As written in the story file. */
+  text: string;
+  type: DocRefType;
+  /** The canonical reference. */
+  id: string;
+  /** The node it belongs to, for nodes, interfaces, links and requirements. */
+  node?: string;
+  state: ClaimState;
+  /** Why it does not stand, or why it could not be checked. Empty when it is backed. */
+  why: string[];
+}
+
+/** One step of a story: the question a reader has there, the claim the page makes, and what backs it. */
+export interface Beat {
+  id: string;
+  /** story/beat */
+  ref: string;
+  story: string;
+  /** As written: files or globs. */
+  renders: string[];
+  /** The repo files `renders` matches. */
+  files: string[];
+  asks?: string;
+  claim?: string;
+  proof?: string;
+  /** As written. */
+  backs: string[];
+  backing: Backing[];
+  next?: string;
+  change?: string;
+  modify?: string;
+  retire?: string;
+  /** Absent when the beat makes no claim. */
+  state?: ClaimState;
+  /** Why the claim is unbacked or unchecked, one line per cause. */
+  why: string[];
+}
+
+/** A page told in order: one file under armature/stories/. */
+export interface Story {
+  id: string;
+  title: string;
+  headline: string;
+  audience?: string;
+  goal?: string;
+  beats: Beat[];
+  change?: string;
+  modify?: string;
+  retire?: string;
+  file: string;
+}
+
+/** What a change expects of one beat, approved with the change. */
+export interface Expectation {
+  beat: string;
+  text: string;
+}
+
 export interface Change {
   id: string;
   title: string;
@@ -494,6 +557,11 @@ export interface Change {
   requirements: string[];
   shapes: string[];
   flows: string[];
+  /** Stories and beats (story/beat) the change adds or alters. Absent when it touches none. */
+  stories?: string[];
+  beats?: string[];
+  /** What the change expects of the beats it touches. Absent when it says nothing. */
+  expects?: Expectation[];
   /** Changes that must be done before this one. */
   after: string[];
   /** Of those, the ones not done yet. */
@@ -582,6 +650,8 @@ export const WARNING_INFO: Record<string, { group: WarningGroup; what: string }>
   'ambiguous-step': { group: 'incomplete', what: 'A flow step matches more than one link. Give the link an id and write the step as node~id.' },
   'accept-reason': { group: 'incomplete', what: 'An accepted warning gives no reason.' },
   'stale-accept': { group: 'incomplete', what: 'An accept entry in system.yaml matches no warning any more. Remove it.' },
+  'unbacked-claim': { group: 'incomplete', what: 'A beat of a story claims something the system does not stand behind yet: what it names is planned, being built, stale, failing, being retired, or not seen in the code.' },
+  'bare-claim': { group: 'incomplete', what: 'A beat of a story makes a claim and names nothing in "backs:", so nothing can say whether the system stands behind it.' },
 };
 
 export const GROUP_TITLE: Record<WarningGroup, string> = {
@@ -628,6 +698,8 @@ export interface Graph {
   edges: Edge[];
   shapes: Shape[];
   flows: Flow[];
+  /** Pages told in order, from armature/stories/. An empty list when the model has none. */
+  stories: Story[];
   changes: Change[];
   problems: Problem[];
   unowned: string[];

@@ -1,5 +1,5 @@
 // Renames one thing in the model and rewrites every reference to it: in node files, flows, shapes,
-// changes, the lock files and the documents. A rename is mechanical, so the tool does it; an agent
+// changes, stories, the lock files and the documents. A rename is mechanical, so the tool does it; an agent
 // repairing references by hand is slower and misses some.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -75,6 +75,13 @@ class Rewriter {
     return this.ren.type === 'change' && text === this.ren.from ? this.ren.to : text;
   }
 
+  /** story/beat: a renamed story takes its beats along. */
+  beat(text: string): string {
+    if (this.ren.type === 'beat' && text === this.ren.from) return this.ren.to;
+    if (this.ren.type === 'story' && text.startsWith(`${this.ren.from}/`)) return `${this.ren.to}${text.slice(this.ren.from.length)}`;
+    return text;
+  }
+
   /** Any reference, as documents and `covers:` write them. */
   any(text: string): string {
     if (text.includes('#')) return this.part(text, '#', 'interface');
@@ -83,12 +90,13 @@ class Rewriter {
       const at = text.indexOf(':');
       const [kind, name] = [text.slice(0, at), text.slice(at + 1)];
       // "flow:checkout" and the like, unless it is a requirement on a node that happens to be called that.
-      if (['node', 'shape', 'flow', 'change'].includes(kind) && !this.ix.reqs.has(`${findNode(this.oldIds, kind).id}:${name}`)) {
+      if (['node', 'shape', 'flow', 'change', 'story'].includes(kind) && !this.ix.reqs.has(`${findNode(this.oldIds, kind).id}:${name}`)) {
         if (kind === 'node') return `node:${this.node(name)}`;
         return `${kind}:${this.ren.type === kind && name === this.ren.from ? this.ren.to : name}`;
       }
       return this.part(text, ':', 'requirement');
     }
+    if (text.includes('/')) return this.beat(text);
     const r = resolveRef(this.ix, text);
     if (!r) return text;
     if (r.type === 'node') return this.node(text);
@@ -114,8 +122,12 @@ class Rewriter {
       // A named link is node~name. One with no name is known by its ends, "a>calls>b#c", with "~2" after it when two links share them.
       : kind === 'link' ? (!ref.includes('>') ? this.part(ref, '~', 'link') : ref.split('>').map((p, i) => (i === 1 ? p : this.target(p.replace(/~\d+$/, '')) + (p.match(/~\d+$/)?.[0] ?? ''))).join('>'))
       : kind === 'shape' ? this.shape(ref)
+      : kind === 'story' ? (this.ren.type === 'story' && ref === this.ren.from ? this.ren.to : ref)
+      : kind === 'beat' || kind === 'expect' ? this.beat(ref.replace(/:$/, '')) + (ref.endsWith(':') ? ':' : '')
       : this.ren.type === kind && ref === this.ren.from ? this.ren.to : ref;
-    return `${how} ${kind} ${fixed}${rest}`;
+    // A beat's line ends with what backs its claim, as written in the story file.
+    const backed = kind === 'beat' ? rest.replace(/ backed by (.+)$/, (_m, list: string) => ` backed by ${list.split(', ').map((x) => this.any(x)).join(', ')}`) : rest;
+    return `${how} ${kind} ${fixed}${backed}`;
   }
 }
 
@@ -137,7 +149,7 @@ function inlineNodeOf(trail: readonly unknown[]): string | null {
   return null;
 }
 
-type Kind = 'node' | 'system' | 'flow' | 'shapes' | 'change';
+type Kind = 'node' | 'system' | 'flow' | 'shapes' | 'change' | 'story';
 
 /** Rewrites one YAML file of the model. Returns the new text, or null when nothing in it changes. */
 function rewriteYaml(text: string, kind: Kind, rw: Rewriter, ren: Rename, self: string | null): string | null {
@@ -168,7 +180,16 @@ function rewriteYaml(text: string, kind: Kind, rw: Rewriter, ren: Rename, self: 
         if (last === 'steps' || last === 'step') set(node, rw.step(v));
         return;
       }
-      if (kind === 'change') return;
+      if (kind === 'change') {
+        if (keys.includes('expects') && last === 'beat') set(node, rw.beat(v));
+        return;
+      }
+      if (kind === 'story') {
+        if (last === 'backs' || last === 'goal') return set(node, rw.any(v));
+        // A beat's own id, and "next", which names a beat of the same story.
+        if (ren.type === 'beat' && keys.includes('beats') && (last === 'id' || last === 'next') && `${self}/${v}` === ren.from) set(node, ren.to.slice(ren.to.indexOf('/') + 1));
+        return;
+      }
       // The data policy names the nodes tagged data may go to.
       if (kind === 'system' && keys[0] === 'data' && last === 'leaves') return set(node, rw.node(v));
       // A node file, or an inline node in system.yaml.
@@ -226,7 +247,7 @@ function rewriteDoc(text: string, rw: Rewriter): string | null {
   return next === text ? null : next;
 }
 
-const NAMES: Record<DocRefType, string> = { node: 'node', interface: 'interface', link: 'link', requirement: 'requirement', shape: 'shape', flow: 'flow', change: 'change' };
+const NAMES: Record<DocRefType, string> = { node: 'node', interface: 'interface', link: 'link', requirement: 'requirement', shape: 'shape', flow: 'flow', change: 'change', story: 'story', beat: 'beat' };
 
 /** What `to` must look like for each kind of thing, and the full reference it makes. Returns an error text or the target. */
 function targetFor(g: Graph, ix: RefIndex, type: DocRefType, from: string, to: string): { to: string } | string {
@@ -241,7 +262,11 @@ function targetFor(g: Graph, ix: RefIndex, type: DocRefType, from: string, to: s
   }
   if (type === 'shape') return /^[A-Z][A-Za-z0-9]*$/.test(to) ? (taken(`shape:${to}`) ?? { to }) : `"${to}" is not a shape name: PascalCase letters and digits.`;
   if (!SLUG.test(to)) return `"${to}" is not a valid name: lowercase letters, digits and dashes.`;
-  if (type === 'flow' || type === 'change') return taken(`${type}:${to}`) ?? { to };
+  if (type === 'flow' || type === 'change' || type === 'story') return taken(`${type}:${to}`) ?? { to };
+  if (type === 'beat') {
+    const full = `${from.slice(0, from.indexOf('/'))}/${to}`;
+    return ix.beats.has(full) && full !== from ? `"${full}" already exists.` : { to: full };
+  }
   const sep = type === 'interface' ? '#' : type === 'link' ? '~' : ':';
   const full = `${from.slice(0, from.indexOf(sep))}${sep}${to}`;
   void g;
@@ -250,8 +275,8 @@ function targetFor(g: Graph, ix: RefIndex, type: DocRefType, from: string, to: s
 
 /**
  * Renames a node (or moves it: the new id is its full dotted path), an interface, a named link,
- * a requirement, a shape, a flow or a change, and rewrites every reference. `to` is the new name
- * alone, except for a node, where it is the whole new id.
+ * a requirement, a shape, a flow, a change, a story or a beat, and rewrites every reference. `to` is
+ * the new name alone (for a beat, without its story), except for a node, where it is the whole new id.
  */
 export function rename(root: string, from: string, to: string): string {
   const g = compile(root);
@@ -307,6 +332,7 @@ export function rename(root: string, from: string, to: string): string {
   each(yamlIn(path.join(arch, 'flows')), 'flow', () => null);
   each(yamlIn(path.join(arch, 'shapes')), 'shapes', () => null);
   each(yamlIn(path.join(arch, 'changes')), 'change', () => null);
+  each(yamlIn(path.join(arch, 'stories')), 'story', (abs) => path.basename(abs).replace(/\.ya?ml$/, ''));
 
   // 2. Documents: headers and [[references]].
   for (const d of g.docs) {
@@ -356,8 +382,8 @@ export function rename(root: string, from: string, to: string): string {
     const newBase = path.join(arch, 'nodes', ...ren.to.split('.'));
     for (const ext of ['.yaml', '.yml']) move(`${oldBase}${ext}`, `${newBase}${ext}`);
     move(oldBase, newBase);
-  } else if (r.type === 'flow' || r.type === 'change') {
-    const dir = path.join(arch, r.type === 'flow' ? 'flows' : 'changes');
+  } else if (r.type === 'flow' || r.type === 'change' || r.type === 'story') {
+    const dir = path.join(arch, r.type === 'flow' ? 'flows' : r.type === 'change' ? 'changes' : 'stories');
     for (const ext of ['.yaml', '.yml']) {
       const a = path.join(dir, `${ren.from}${ext}`);
       if (!fs.existsSync(a)) continue;

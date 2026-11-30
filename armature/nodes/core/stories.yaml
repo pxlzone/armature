@@ -15,7 +15,7 @@ accepts:
   - id: collect
     via: in-process
     gives: Story
-    note: collectStories(root, files, resolve, statusOf) returns the stories with the state of each beat, and the problems found in them. The compiler passes the repo's file list, its own resolver and the status it computed for every element, so a name and a status mean the same thing here as everywhere else. Joining beats to changes stays in the compiler.
+    note: collectStories(context) returns the stories with the state of each beat, and the problems found in them. The context holds the repo's file list, the compiler's own loader and resolver, the standing it computed for every element and the state of every change, so a name and a status mean the same thing here as everywhere else. Joining beats to changes stays in the compiler.
 
 reads:
   - project.model#stories

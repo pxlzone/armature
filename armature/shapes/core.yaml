@@ -41,15 +41,18 @@ Beat:
     ref: string
     story: string
     renders: string[]
+    files: string[]
     asks: string?
     claim: string?
     proof: string?
     backs: string[]
+    backing: json
     next: string?
     change: string?
     modify: string?
     retire: string?
     state: enum(backed|unbacked|unchecked)?
+    why: string[]
 
 Expectation:
   change: stories

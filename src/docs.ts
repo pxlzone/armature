@@ -51,7 +51,7 @@ export function splitHeader(text: string): { front: string; header: Record<strin
   return { front: m[1], header: header as Record<string, unknown>, body: text.slice(m[0].length) };
 }
 
-export const REF = /\[\[\s*([A-Za-z0-9][A-Za-z0-9_.#:~-]*)\s*(?:\|[^[\]\n]*)?\]\]/g;
+export const REF = /\[\[\s*([A-Za-z0-9][A-Za-z0-9_.#:~/-]*)\s*(?:\|[^[\]\n]*)?\]\]/g;
 
 /** Every [[reference]] in the prose of a document. Code blocks and inline code are skipped. */
 export function inlineRefs(body: string): string[] {

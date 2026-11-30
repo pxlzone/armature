@@ -1,5 +1,5 @@
 // What changed in the model between a git ref and the working tree, in the model's own terms:
-// nodes, interfaces, links, shapes and their fields, flows, requirements, rules, changes.
+// nodes, interfaces, links, shapes and their fields, flows, requirements, rules, changes, stories and beats.
 // For a pull request this is the review a diagram cannot give: "this adds a link from api to stripe".
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -46,7 +46,12 @@ export function declared(g: Graph): Facts {
     out.set(`shape ${s.id}`, drop({ source: s.source ?? '', ...Object.fromEntries(s.fields.map((f) => [`field ${f.name}`, [f.type, ...f.tags.map((t) => `@${t}`)].join(' ')])), ...tags(s) }));
   }
   for (const f of g.flows) out.set(`flow ${f.id}`, drop({ headline: f.headline, trigger: f.trigger ?? '', steps: f.steps.map((s) => s.text.trim()).join(' ; '), ...tags(f) }));
-  for (const c of g.changes) out.set(`change ${c.id}`, drop({ title: c.title, state: c.state, after: join(c.after) }));
+  for (const st of g.stories ?? []) {
+    out.set(`story ${st.id}`, drop({ title: st.title, headline: st.headline, audience: st.audience ?? '', goal: st.goal ?? '', beats: st.beats.map((b) => b.id).join(', '), ...tags(st) }));
+    // A changed promise is the part a reviewer must see: the claim and what backs it are facts of their own.
+    for (const b of st.beats) out.set(`beat ${b.ref}`, drop({ claim: b.claim ?? '', backs: join(b.backs), asks: b.asks ?? '', proof: b.proof ?? '', renders: join(b.renders), next: b.next ?? '', ...tags(b) }));
+  }
+  for (const c of g.changes) out.set(`change ${c.id}`, drop({ title: c.title, state: c.state, after: join(c.after), expects: (c.expects ?? []).map((e) => `${e.beat}: ${e.text}`).join(' | ') }));
   return out;
 }
 
@@ -109,7 +114,7 @@ export function diffModel(root: string, ref: string): ModelDiff | string {
   return diff;
 }
 
-const ORDER = ['node', 'interface', 'link', 'shape', 'flow', 'requirement', 'change'];
+const ORDER = ['node', 'interface', 'link', 'shape', 'flow', 'story', 'beat', 'requirement', 'change'];
 const rank = (what: string): number => ORDER.indexOf(what.split(' ')[0]);
 const byKind = <T>(list: T[], key: (x: T) => string): T[] => [...list].sort((x, y) => rank(key(x)) - rank(key(y)) || key(x).localeCompare(key(y)));
 
@@ -121,6 +126,8 @@ function summary(what: string, f: Record<string, string>): string {
   if (kind === 'shape') return `${what}: ${Object.keys(f).filter((k) => k.startsWith('field ')).map((k) => k.slice(6)).join(', ') || 'no fields'}`;
   if (kind === 'flow') return `${what}: ${f.headline ?? ''}`;
   if (kind === 'requirement') return `${what}: ${f.text ?? ''}`;
+  if (kind === 'story') return `${what}: ${f.headline ?? f.title ?? ''}`;
+  if (kind === 'beat') return `${what}${f.claim ? `: "${f.claim}"` : ' (no claim)'}${f.backs ? ` backed by ${f.backs}` : ''}`;
   return `${what} [${f.state}] ${f.title ?? ''}`;
 }
 

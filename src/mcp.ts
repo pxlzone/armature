@@ -99,7 +99,7 @@ export async function runMcp(rootFlag?: string): Promise<void> {
   server.registerTool(
     'show',
     {
-      description: 'Full detail for one element of the architecture model. ref is a node id (billing), an interface (billing#charge), a named link (billing~refund-card), a shape (ChargeJob), a requirement (billing:no-double-charge), a flow id or a change id. A name that means several things takes the kind in front: flow:checkout, change:checkout, node:checkout. depth 2 includes child nodes.',
+      description: 'Full detail for one element of the architecture model. ref is a node id (billing), an interface (billing#charge), a named link (billing~refund-card), a shape (ChargeJob), a requirement (billing:no-double-charge), a flow id, a change id, a story (a page told in order) or one of its beats (pricing/refund), with the state of its claim. A name that means several things takes the kind in front: flow:checkout, change:checkout, node:checkout, story:pricing. depth 2 includes child nodes.',
       inputSchema: { ref: z.string(), depth: z.number().int().min(1).max(4).optional() },
     },
     async ({ ref, depth }) => run((root) => show(compile(root), ref, depth ?? 1))(),
@@ -115,7 +115,7 @@ export async function runMcp(rootFlag?: string): Promise<void> {
   server.registerTool(
     'impact',
     {
-      description: 'What depends on a node, an interface (node#interface), a named link (node~link) or a shape: the links, flows, requirements and documents a change would touch, the shapes that embed a shape, and for a node what lies further along the data. depth is how many links away to look (default 3).',
+      description: 'What depends on a node, an interface (node#interface), a named link (node~link) or a shape: the links, flows, requirements and documents a change would touch, the beats of stories whose claims it backs (what a page promises on its strength), the shapes that embed a shape, and for a node what lies further along the data. depth is how many links away to look (default 3).',
       inputSchema: { ref: z.string(), depth: z.number().int().min(1).max(8).optional() },
     },
     async ({ ref, depth }) => run((root) => impact(compile(root), ref, depth ?? 3))(),

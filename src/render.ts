@@ -1,7 +1,7 @@
 // Plain-text answers for agents and terminals. Everything here reads a compiled graph.
 import { mustHold } from './security.js';
 import picomatch from 'picomatch';
-import type { Change, DocInfo, DocRef, Edge, Flow, GNode, Graph, Interface, Problem, Requirement, Shape, Status, Todo } from './types.js';
+import type { Backing, Beat, Change, DocInfo, DocRef, Edge, Flow, GNode, Graph, Interface, Problem, Requirement, Shape, Status, Story, Todo } from './types.js';
 import { GROUP_TITLE, warningGroup } from './types.js';
 import { newPlanPath } from './paths.js';
 import { refIndexOf, resolveRef } from './refs.js';
@@ -133,6 +133,14 @@ function orientText(g: Graph, compact: boolean): string {
     const shownFlows = compact ? g.flows.slice(0, 10) : g.flows;
     for (const f of shownFlows) out.push(`- ${f.id}: ${f.headline}`);
     if (shownFlows.length < g.flows.length) out.push(`- and ${g.flows.length - shownFlows.length} more: ${g.flows.slice(shownFlows.length).map((f) => f.id).join(', ')}`);
+  }
+  // Stories are optional: the heading is there only when the model has some.
+  const stories = g.stories ?? [];
+  if (stories.length) {
+    out.push('');
+    out.push('## Stories (pages, and what they claim)');
+    for (const st of stories.slice(0, compact ? 8 : stories.length)) out.push(`- ${st.id}: ${st.headline || st.title}${storyCounts(st)}`);
+    if (compact && stories.length > 8) out.push(`- and ${stories.length - 8} more: ${stories.slice(8).map((st) => st.id).join(', ')}`);
   }
   const openChanges = g.changes.filter((c) => c.state === 'proposed' || c.state === 'approved');
   if (openChanges.length) {
@@ -377,6 +385,8 @@ export function show(g: Graph, ref: string, depth = 1): string {
   }
   if (r.type === 'flow') return showFlow(g, ix.flows.get(r.id)!) + also;
   if (r.type === 'change') return showChange(g, ix.changes.get(r.id)!) + also;
+  if (r.type === 'story') return showStory(g.stories.find((st) => st.id === r.id)!) + also;
+  if (r.type === 'beat') return beatBlock(beatOf(g, r.id)!, true).join('\n');
   return nodeCard(g, ix.nodes.get(r.id)!, depth).join('\n') + also;
 }
 
@@ -397,6 +407,97 @@ function showFlow(g: Graph, f: Flow): string {
     for (const q of reqs) out.push(`    ${reqLine(q)}`);
   }
   return out.join('\n');
+}
+
+const STATE_MARK = { backed: 'backed', unbacked: 'UNBACKED', unchecked: 'unchecked' } as const;
+
+function beatOf(g: Graph, ref: string): Beat | undefined {
+  return (g.stories ?? []).flatMap((st) => st.beats).find((b) => b.ref === ref);
+}
+
+/** How many of a story's claims stand: " (4 beats, 1 unbacked, 1 unchecked)". */
+function storyCounts(st: Story): string {
+  const claims = st.beats.filter((b) => b.state);
+  const un = claims.filter((b) => b.state === 'unbacked').length;
+  const uc = claims.filter((b) => b.state === 'unchecked').length;
+  return ` (${st.beats.length} beat${st.beats.length === 1 ? '' : 's'}${un ? `, ${un} unbacked` : ''}${uc ? `, ${uc} unchecked` : ''})`;
+}
+
+function backingLine(x: Backing): string {
+  return `${x.type} ${x.id} [${STATE_MARK[x.state]}]${x.why.length ? `: ${x.why.join('; ')}` : ''}`;
+}
+
+/** One beat: its question, its claim and the state of the claim, and what backs it. */
+function beatBlock(b: Beat, full: boolean): string[] {
+  const head = `${full ? 'beat ' : ''}${b.ref}${b.state ? ` [${STATE_MARK[b.state]}]` : ''}`;
+  const out = [head];
+  const pad = '  ';
+  if (b.asks) out.push(`${pad}asks: ${b.asks}`);
+  if (b.claim) out.push(`${pad}claim: ${b.claim}`);
+  else out.push(`${pad}no claim: nothing to check`);
+  if (b.proof) out.push(`${pad}proof: ${b.proof}`);
+  if (b.backing.length) {
+    out.push(`${pad}backed by:`);
+    for (const x of b.backing) out.push(`${pad}  ${backingLine(x)}`);
+  } else if (b.claim) out.push(`${pad}backed by: nothing named, so the claim is unchecked`);
+  if (b.renders.length) out.push(`${pad}renders: ${b.renders.join(', ')}${b.files.length && b.files.join(', ') !== b.renders.join(', ') ? ` (${b.files.length} file${b.files.length === 1 ? '' : 's'})` : ''}`);
+  if (b.next) out.push(`${pad}leads to: ${b.story}/${b.next}`);
+  if (b.change) out.push(`${pad}change: ${b.change}`);
+  if (b.modify) out.push(`${pad}being altered by change: ${b.modify}`);
+  if (b.retire) out.push(`${pad}being retired by change: ${b.retire}`);
+  return out;
+}
+
+function showStory(st: Story): string {
+  const out = [`story ${st.id}: ${st.title}${storyCounts(st)}`];
+  if (st.headline) out.push(`  headline: ${st.headline}`);
+  if (st.audience) out.push(`  audience: ${st.audience}`);
+  if (st.goal) out.push(`  goal: ${st.goal}`);
+  if (st.change) out.push(`  change: ${st.change}`);
+  if (st.modify) out.push(`  being altered by change: ${st.modify}`);
+  if (st.retire) out.push(`  being retired by change: ${st.retire}`);
+  out.push(`  file: ${st.file}`);
+  st.beats.forEach((b, i) => {
+    const [first, ...rest] = beatBlock(b, false);
+    out.push(`  ${i + 1}. ${first}`, ...rest.map((l) => `     ${l.trimStart()}`));
+  });
+  return out.join('\n');
+}
+
+/** What "armature stories" prints: every story with the state of each beat's claim. */
+export function storiesText(g: Graph): string {
+  const stories = g.stories ?? [];
+  if (!stories.length) return `No stories. A story is a page told in order: one file per page in ${g.system.dir}/stories/, with its beats, each beat's claim and what backs it.`;
+  const out: string[] = [];
+  for (const st of stories) {
+    out.push(`${st.id}: ${st.title}${storyCounts(st)}`);
+    for (const b of st.beats) {
+      const claim = b.claim ? `: ${b.claim}` : ' (no claim)';
+      out.push(`  [${b.state ? STATE_MARK[b.state] : '-'}] ${b.ref}${claim}`);
+      for (const w of b.state && b.state !== 'backed' ? b.why : []) out.push(`      ${w}`);
+    }
+  }
+  return out.join('\n');
+}
+
+/**
+ * What "armature stories --json" prints: the manifest a page's build reads. Every story, its beats in
+ * order and the files each renders, and the commit. Nothing else from the model.
+ */
+export function storiesJson(g: Graph): string {
+  const manifest = {
+    commit: g.snapshot?.commit ?? null,
+    stories: (g.stories ?? []).map((st) => ({ id: st.id, title: st.title, file: st.file, beats: st.beats.map((b) => ({ id: b.id, ref: b.ref, files: b.files })) })),
+  };
+  return JSON.stringify(manifest, null, 2);
+}
+
+/** The beats that lean on what is being changed, for impact. */
+function beatsLeaning(g: Graph, out: string[], hit: (b: Backing) => boolean): void {
+  const beats = (g.stories ?? []).flatMap((st) => st.beats).filter((b) => b.backing.some(hit));
+  if (!beats.length) return;
+  out.push('  beats whose claims it backs (the page may promise less once this changes):');
+  for (const b of beats) out.push(`    ${b.ref}${b.state ? ` [${STATE_MARK[b.state]}]` : ''}: ${b.claim}`);
 }
 
 function showChange(g: Graph, c: Change): string {
@@ -428,6 +529,18 @@ function showChange(g: Graph, c: Change): string {
   }
   if (c.shapes.length) out.push(`  shapes: ${c.shapes.join(', ')}`);
   if (c.flows.length) out.push(`  flows: ${c.flows.join(', ')}`);
+  if (c.stories?.length) out.push(`  stories: ${c.stories.join(', ')}`);
+  if (c.beats?.length) {
+    out.push('  beats:');
+    for (const ref of c.beats) {
+      const b = beatOf(g, ref);
+      if (b) out.push(`    ${b.ref}${b.state ? ` [${STATE_MARK[b.state]}]` : ''}${b.claim ? `: ${b.claim}` : ''}`);
+    }
+  }
+  if (c.expects?.length) {
+    out.push('  expects:');
+    for (const e of c.expects) out.push(`    ${e.beat}: ${e.text}`);
+  }
   if (c.requirements.length) {
     out.push('  requirements:');
     for (const r of c.requirements) {
@@ -509,6 +622,8 @@ export function impact(g: Graph, ref: string, depth = 3): string {
     if (flows.length) out.push(`  flows: ${flows.map((f) => f.id).join(', ')}`);
     if (i.auth || i.only?.length) out.push(`  Must hold: ${[i.auth ? `auth ${i.auth}` : '', i.only?.length ? `only ${i.only.join(', ')} may ${i.holds ? 'write' : 'use'} it` : ''].filter(Boolean).join('; ')}`);
     covered(i.ref);
+    const linkRefs = new Set(users.map((e) => e.ref).filter(Boolean));
+    beatsLeaning(g, out, (x) => (x.type === 'interface' && x.id === i.ref) || (x.type === 'link' && linkRefs.has(x.id)) || (x.type === 'flow' && flows.some((f) => f.id === x.id)));
     docsNaming(g, out, (x) => x.type === 'interface' && x.id === i.ref);
     if (out.length === 1) out.push('  nothing declared.');
     return out.join('\n');
@@ -520,6 +635,7 @@ export function impact(g: Graph, ref: string, depth = 3): string {
     const flows = g.flows.filter((f) => f.steps.some((s) => s.edge === e.id));
     if (flows.length) out.push(`  flows: ${flows.map((f) => f.id).join(', ')}`);
     covered(r.id);
+    beatsLeaning(g, out, (x) => (x.type === 'link' && x.id === r.id) || (x.type === 'flow' && flows.some((f) => f.id === x.id)));
     docsNaming(g, out, (x) => x.type === 'link' && x.id === r.id);
     return out.join('\n');
   }
@@ -527,6 +643,14 @@ export function impact(g: Graph, ref: string, depth = 3): string {
     // A flow, a change or a requirement: nothing in the model hangs off it, but documents may name it.
     out.push(`Changing ${r.type} ${r.id} touches:`);
     if (r.type === 'flow') covered(r.id);
+    if (r.type === 'flow' || r.type === 'requirement') beatsLeaning(g, out, (x) => x.type === r.type && x.id === r.id);
+    if (r.type === 'story' || r.type === 'beat') {
+      const beats = r.type === 'story' ? g.stories.find((st) => st.id === r.id)!.beats : [beatOf(g, r.id)!];
+      const files = [...new Set(beats.flatMap((b) => b.files))];
+      if (files.length) out.push(`  files that draw it: ${files.join(', ')}`);
+      const expecting = g.changes.filter((c) => c.expects?.some((e) => beats.some((b) => b.ref === e.beat)));
+      if (expecting.length) out.push(`  changes that expect something of it: ${expecting.map((c) => `${c.id} [${c.state}]`).join(', ')}`);
+    }
     docsNaming(g, out, (x) => x.type === r.type && x.id === r.id);
     if (out.length === 1) out.push('  nothing declared.');
     return out.join('\n');
@@ -571,6 +695,8 @@ export function impact(g: Graph, ref: string, depth = 3): string {
     out.push('  requirements that must keep holding:');
     for (const q of reqs) out.push(`    ${reqLine(q)}`);
   }
+  // A beat leans on the node through anything inside it, or through a flow that passes it.
+  beatsLeaning(g, out, (x) => (!!x.node && inside(x.node)) || (x.type === 'flow' && flows.some((f) => f.id === x.id)));
   const hold = mustHold(g, g.nodes.filter((x) => inside(x.id)).map((x) => x.id));
   if (hold.length) out.push('  Must hold (check, approval and the gate refuse work that breaks a boundary, an auth, an allow-list or the data policy):', ...hold.map((l) => `  ${l}`));
   docsNaming(g, out, (x) => !!x.node && inside(x.node));

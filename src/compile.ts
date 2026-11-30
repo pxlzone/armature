@@ -6,7 +6,7 @@ import YAML from 'yaml';
 import picomatch from 'picomatch';
 import type {
   DataPolicy,
-  Activity, ActivityItem, Boundary, Change, CodeDep, Coverage, Deployment, DetectorCoverage, DocInfo, Edge, Flow, FlowStep, GNode, Graph, Interface, NodeKind, Problem, Requirement, Rule, Shape, Snapshot, Status, Tech, Verb,
+  Activity, ActivityItem, Boundary, Change, ClaimState, CodeDep, Coverage, Deployment, DetectorCoverage, DocInfo, Edge, Flow, FlowStep, GNode, Graph, Interface, NodeKind, Problem, Requirement, Rule, Shape, Snapshot, Status, Story, Tech, Verb,
 } from './types.js';
 import { warningGroup } from './types.js';
 import { expand, git, matcher, parseConventional, readCommits, readJunit, readLcov, readPullRequests, readRepo, sourceHash, type TestCase } from './repo.js';
@@ -20,7 +20,8 @@ import { DEFAULT_COMPOSE, looseDockerCommands, readCompose } from './deploy.js';
 import { reach } from './reach.js';
 import { cleanDocsSetting, CONFIRMED_FILE, hasModel, MODEL_DIR, readApprovals, readConfirmations } from './paths.js';
 import crypto from 'node:crypto';
-import { findNode, nodeProblem, resolveRef, type RefIndex } from './refs.js';
+import { findNode, nodeProblem, resolveRef, type RefIndex, type Resolved } from './refs.js';
+import { beatLine, collectStories, expectLine, worst, type Cause, type Standing } from './story.js';
 import { isSecretName, securityFindings, type SecurityView } from './security.js';
 import { isColor, lowContrast, resolveStyle, type StyleInput } from './style.js';
 
@@ -119,7 +120,7 @@ function getValidators(): Record<string, ValidateFunction> {
   const ajv = new Ajv({ allErrors: true, allowUnionTypes: true, strict: false });
   ajv.addSchema(schema);
   const get = (name: string): ValidateFunction => ajv.getSchema(`${SCHEMA_ID}#/$defs/${name}`) as ValidateFunction;
-  validators = { system: get('system'), node: get('node'), shapes: get('shapes'), flow: get('flow'), change: get('change'), tech: get('tech') };
+  validators = { system: get('system'), node: get('node'), shapes: get('shapes'), flow: get('flow'), change: get('change'), tech: get('tech'), story: get('story') };
   return validators;
 }
 
@@ -375,6 +376,10 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
       nodes: [], edges: [], interfaces: [], requirements: [], shapes: [], flows: [],
       after: toArr<string>(data.after), waits: [], elements: [], approval: null,
       progress: { total: 0, built: 0, reqTotal: 0, reqVerified: 0 },
+      // Only a change that names beats carries the key, so a model without stories compiles as before.
+      ...(Array.isArray(data.expects) && data.expects.length
+        ? { expects: data.expects.filter((e: any) => e && typeof e.beat === 'string').map((e: any) => ({ beat: e.beat, text: String(e.text ?? '') })) }
+        : {}),
     });
     if (data.doc && !fs.existsSync(path.join(root, data.doc))) warn('reference', `Change doc "${data.doc}" does not exist.`, id, rel(abs));
   }
@@ -1474,7 +1479,94 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
     shapes: new Map([...shapes.values()].map((sh) => [sh.id, sh.fields.map((f) => f.name)])),
     flows: new Set(flows.map((f) => f.id)),
     changes: new Set(changes.keys()),
+    stories: new Set(),
+    beats: new Set(),
   };
+
+  // ---- stories: each claim held against the status of what backs it ------------
+  // A node added by a change brings everything inside it along.
+  const addedBy = (n: GNode): string | undefined => {
+    for (let cur: GNode | undefined = n; cur; cur = cur.parent ? nodes.get(cur.parent) : undefined) if (cur.change) return cur.change;
+    return undefined;
+  };
+  const stories = collectStoriesHere();
+  for (const st of stories) {
+    refIx.stories.add(st.id);
+    for (const b of st.beats) refIx.beats.add(b.ref);
+  }
+  function collectStoriesHere(): Story[] {
+    const openBy = (id: string | undefined): string | undefined => (id && open(id) && changes.get(id)?.state !== 'dropped' ? id : undefined);
+    const nodeStanding = (n: GNode): Standing => {
+      const by = openBy(addedBy(n));
+      switch (n.status) {
+        case 'built':
+        case 'verified':
+          return { state: 'backed', causes: [] };
+        case 'planned':
+          return { state: 'unbacked', causes: [{ text: `${n.id} is planned${by ? ` by change "${by}"` : `: ${n.statusWhy}`}`, under: by }] };
+        case 'building':
+          return { state: 'unbacked', causes: [{ text: `${n.id} is still being built${by ? ` by change "${by}"` : ''}`, under: by }] };
+        case 'retiring':
+          return { state: 'unbacked', causes: [{ text: `${n.id} is being retired${n.retire ? ` by change "${n.retire}"` : ''}` }] };
+        default:
+          return { state: 'unbacked', causes: [{ text: `${n.id} is ${n.status}: ${n.statusWhy}` }] };
+      }
+    };
+    /** Built, and the code shows it: the two things an interface or a link needs to back a claim. */
+    const declaredStanding = (what: string, status: Status, retire: string | undefined, change: string | undefined, evidence: string, owners: GNode[], reader: string): Standing => {
+      if (status === 'retiring') return { state: 'unbacked', causes: [{ text: `${what} is being retired${retire ? ` by change "${retire}"` : ''}` }] };
+      const behind = owners.map(nodeStanding).filter((x) => x.state === 'unbacked');
+      if (status === 'planned') {
+        const by = openBy(change) ?? behind.flatMap((x) => x.causes).find((c) => c.under)?.under;
+        return { state: 'unbacked', causes: [{ text: `${what} is planned${by ? ` by change "${by}"` : ''}`, under: by }] };
+      }
+      if (behind.length) return { state: 'unbacked', causes: behind.flatMap((x) => x.causes) };
+      if (evidence === 'unseen') return { state: 'unbacked', causes: [{ text: `${what} is declared and not seen in the code` }] };
+      if (evidence === 'seen') return { state: 'backed', causes: [] };
+      return { state: 'unchecked', causes: [{ text: `${what}: nothing armature reads in the code of ${reader} shows it` }] };
+    };
+    const linkStanding = (e: Edge): Standing =>
+      declaredStanding(`link ${e.ref ?? e.id}`, e.status, e.retire, e.change, e.evidence, [nodes.get(e.from)!, nodes.get(e.to)!], e.owner);
+    const standing = (r: Resolved): Standing => {
+      if (r.type === 'node') return nodeStanding(nodes.get(r.id)!);
+      if (r.type === 'interface') {
+        const i = ifaces.get(r.id)!;
+        return declaredStanding(`interface ${i.ref}`, i.status, i.retire, i.change, i.evidence, [nodes.get(i.node)!], i.node);
+      }
+      if (r.type === 'link') return linkStanding(edges.find((e) => e.id === linkRefs.get(r.id))!);
+      if (r.type === 'requirement') {
+        const q = reqs.get(r.id)!;
+        if (q.state === 'verified') return { state: 'backed', causes: [] };
+        if (q.state === 'failing') return { state: 'unbacked', causes: [{ text: `requirement ${q.ref} is failing` }] };
+        return { state: 'unchecked', causes: [{ text: `requirement ${q.ref} is unverified${named(q) ? ': no current test report verifies it' : ': no test names it'}` }] };
+      }
+      if (r.type === 'flow') {
+        const f = flows.find((x) => x.id === r.id)!;
+        const by = openBy(f.change);
+        if (by) return { state: 'unbacked', causes: [{ text: `flow ${f.id} is planned by change "${by}"`, under: by }] };
+        const parts = [...new Set(f.steps.map((st) => st.edge).filter((x): x is string => !!x))].map((id) => linkStanding(edges.find((e) => e.id === id)!));
+        if (!parts.length) return { state: 'unchecked', causes: [{ text: `flow ${f.id} walks no declared link` }] };
+        const state: ClaimState = worst(parts.map((x) => x.state));
+        const causes: Cause[] = parts.filter((x) => x.state === state).flatMap((x) => x.causes).map((c) => ({ ...c, text: `flow ${f.id}: ${c.text}` }));
+        return { state, causes: [...new Map(causes.map((c) => [c.text, c])).values()] };
+      }
+      return { state: 'unchecked', causes: [] };
+    };
+    const named = (q: Requirement): boolean => q.tests.length > 0 || q.match.length > 0 || proof.has(q.ref);
+    const resolveStory = (text: string): Resolved | null => resolveRef(refIx, text);
+    const { stories: found, problems: storyProblems } = collectStories({
+      root, dir: mdir, files: repo.files,
+      load: (abs) => loadYaml(abs, 'story'),
+      resolve: resolveStory,
+      standing,
+      changeState: (id) => changes.get(id)?.state,
+    });
+    for (const p of storyProblems) {
+      if (p.level === 'error') err(p.code, p.message, p.ref, p.file);
+      else warn(p.code, p.message, p.ref, p.file, p.items);
+    }
+    return found;
+  }
   const COVERABLE = ['interface', 'link', 'shape', 'flow'];
   for (const q of reqs.values()) {
     const out: string[] = [];
@@ -1494,11 +1586,6 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
 
   // ---- changes: membership, progress, the "done" gate ----------------------
   // An element joins a change three ways: `change` adds it, `modify` alters it, `retire` removes it.
-  // A node added by a change brings everything inside it along.
-  const addedBy = (n: GNode): string | undefined => {
-    for (let cur: GNode | undefined = n; cur; cur = cur.parent ? nodes.get(cur.parent) : undefined) if (cur.change) return cur.change;
-    return undefined;
-  };
   const join = <T>(list: (c: Change) => T[], item: T, what: string, tags: { change?: string; modify?: string; retire?: string }): void => {
     for (const [how, id] of [['add', tags.change], ['modify', tags.modify], ['retire', tags.retire]] as const) {
       const c = id ? changes.get(id) : undefined;
@@ -1513,6 +1600,19 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
   for (const q of reqs.values()) join((c) => c.requirements, q.ref, `requirement ${q.ref}`, q);
   for (const sh of shapes.values()) join((c) => c.shapes, sh.id, `shape ${sh.id}`, sh);
   for (const f of flows) join((c) => c.flows, f.id, `flow ${f.id}`, f);
+  // A story joins like a flow. Its beats join one by one, with the claim and what backs it in the line,
+  // because that is what a person approves about a page. A story added by a change brings its beats.
+  for (const st of stories) {
+    join((c) => (c.stories ??= []), st.id, `story ${st.id}`, st);
+    for (const b of st.beats) join((c) => (c.beats ??= []), b.ref, beatLine(b), { change: b.change ?? st.change, modify: b.modify, retire: b.retire ?? st.retire });
+  }
+  const beatRefs = new Set(stories.flatMap((st) => st.beats.map((b) => b.ref)));
+  for (const c of changes.values()) {
+    for (const e of c.expects ?? []) {
+      if (!beatRefs.has(e.beat)) err('reference', `Change "${c.id}" expects something of "${e.beat}", which is not a beat. Write it as story/beat.`, c.id, `${mdir}/changes/${c.id}.yaml`);
+      c.elements.push(`add ${expectLine(e)}`);
+    }
+  }
   // ---- requirements that name no test ------------------------------------------
   // "Unverified" has two meanings: the tests have not run here, or no test is tied to the requirement
   // at all. The second never mends itself, so it is said out loud, with the tests that are already there.
@@ -1747,6 +1847,7 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
     edges,
     shapes: [...shapes.values()].sort((a, b) => a.id.localeCompare(b.id)),
     flows,
+    stories,
     changes: [...changes.values()].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
     problems,
     unowned: unowned.slice(0, 300),

@@ -1,8 +1,8 @@
 // One way to resolve a reference, used by the compiler (documents, requirements), the text answers
 // (show, impact, docs) and the tools that rewrite references. A reference is a node id (full, or its
 // last segments when that is unique), node#interface, node~link, node:requirement, a Shape or
-// Shape.field, a flow or a change. A bare name can be more than one of these; a kind in front
-// ("flow:checkout") says which.
+// Shape.field, a flow, a change, a story or story/beat. A bare name can be more than one of these;
+// a kind in front ("flow:checkout", "story:pricing") says which. A beat has no bare form.
 import type { DocRefType, Graph } from './types.js';
 
 export interface RefIndex {
@@ -17,11 +17,14 @@ export interface RefIndex {
   shapes: Map<string, string[]>;
   flows: Set<string>;
   changes: Set<string>;
+  stories: Set<string>;
+  /** story/beat */
+  beats: Set<string>;
 }
 
 export interface Resolved {
   type: DocRefType;
-  /** The canonical reference: full node id, node#interface, node~link, node:requirement, Shape, flow or change id. */
+  /** The canonical reference: full node id, node#interface, node~link, node:requirement, Shape, flow, change, story id or story/beat. */
   id: string;
   /** The node it belongs to, for nodes, interfaces, links and requirements. */
   node?: string;
@@ -38,6 +41,9 @@ export function refIndexOf(g: Graph): RefIndex {
     shapes: new Map(g.shapes.map((s) => [s.id, s.fields.map((f) => f.name)])),
     flows: new Set(g.flows.map((f) => f.id)),
     changes: new Set(g.changes.map((c) => c.id)),
+    // A graph written before stories existed has none.
+    stories: new Set((g.stories ?? []).map((s) => s.id)),
+    beats: new Set((g.stories ?? []).flatMap((s) => s.beats.map((b) => b.ref))),
   };
 }
 
@@ -66,7 +72,7 @@ export function shortestNodeRef(ids: string[], id: string): string {
   return id;
 }
 
-const KINDS = ['node', 'shape', 'flow', 'change'] as const;
+export const KINDS = ['node', 'shape', 'flow', 'change', 'story'] as const;
 
 export function resolveRef(ix: RefIndex, text: string): Resolved | null {
   const node = (ref: string): string | null => findNode(ix.nodeIds, ref).id;
@@ -92,13 +98,17 @@ export function resolveRef(ix: RefIndex, text: string): Resolved | null {
     }
     if (kind === 'shape') return shapeRef(ix, name);
     if (kind === 'flow') return ix.flows.has(name) ? { type: 'flow', id: name, also: [] } : null;
+    if (kind === 'story') return ix.stories.has(name) ? { type: 'story', id: name, also: [] } : null;
     return ix.changes.has(name) ? { type: 'change', id: name, also: [] } : null;
   }
+  // story/beat. Where a reference is read, "/" is never a path, so this is the only meaning.
+  if (text.includes('/')) return ix.beats.has(text) ? { type: 'beat', id: text, also: [] } : null;
   const found: Array<Resolved & { as: string }> = [];
   if (ix.nodeIds.includes(text)) found.push({ type: 'node', id: text, node: text, also: [], as: `node:${text}` });
   if (ix.shapes.has(text)) found.push({ type: 'shape', id: text, also: [], as: `shape:${text}` });
   if (ix.flows.has(text)) found.push({ type: 'flow', id: text, also: [], as: `flow:${text}` });
   if (ix.changes.has(text)) found.push({ type: 'change', id: text, also: [], as: `change:${text}` });
+  if (ix.stories.has(text)) found.push({ type: 'story', id: text, also: [], as: `story:${text}` });
   if (!ix.nodeIds.includes(text)) {
     const nid = node(text);
     if (nid) found.push({ type: 'node', id: nid, node: nid, also: [], as: `node:${nid}` });
