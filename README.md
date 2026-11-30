@@ -354,7 +354,7 @@ armature approve refunds
 
 Either way `armature/approvals.lock.json` records who approved which elements. If the change grows afterwards, `armature check` reports `scope-changed` and the new part is not built until you approve again.
 
-Editing a file that exists is refused only in a protected node, and tests, documents and configuration pass. `gate: off` in `armature/system.yaml` switches off everything but the questions put to you.
+Editing a file that exists is refused only in a protected node, and tests, documents and configuration pass. `gate: off` in `armature/system.yaml` switches off everything but the questions put to you. To answer those yourself in advance on your own machine, set `ARMATURE_ASK=off` (for example under `"env"` in `~/.claude/settings.json`). Refusals to the agent stay, Claude Code's own permissions still apply, and approvals are still recorded.
 
 A hook reads a command; it does not run a shell, so a script that writes files gets past it. What that leaves behind shows up in `armature check`, locally and in CI: `built-unapproved`, `scope-changed`, `unrecorded-approval`.
 
