@@ -323,6 +323,17 @@ describe('a plan that says the model does not change', () => {
 });
 
 describe('the hook itself', () => {
+  it('asks nothing of a person who set ARMATURE_ASK=off, and still refuses the agent', () => {
+    const bin = path.resolve(import.meta.dirname, '..', 'bin', 'armature.mjs');
+    if (!fs.existsSync(path.resolve(import.meta.dirname, '..', 'dist', 'cli.js'))) return;
+    const run = (cwd: string, name: string, input: object): string =>
+      execFileSync('node', [bin, 'hook', name], { input: JSON.stringify({ cwd, ...input }), encoding: 'utf8', env: { ...process.env, ARMATURE_ASK: 'off' } });
+    const root = repo();
+    expect(run(root, 'pre-bash', { tool_input: { command: 'armature approve mail' } })).toBe('');
+    expect(run(root, 'pre-write', { tool_input: { file_path: path.join(root, change), old_string: 'proposed', new_string: 'approved' } })).toBe('');
+    expect(JSON.parse(run(root, 'pre-bash', { tool_input: { command: 'touch src/mail/send.ts' } })).hookSpecificOutput.permissionDecision).toBe('deny');
+  });
+
   it('answers through the launcher, and stays silent and quick where there is no model', () => {
     const bin = path.resolve(import.meta.dirname, '..', 'bin', 'armature.mjs');
     if (!fs.existsSync(path.resolve(import.meta.dirname, '..', 'dist', 'cli.js'))) return; // not built: nothing to launch
