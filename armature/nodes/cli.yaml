@@ -1,6 +1,7 @@
 kind: app
 role: the armature command
 hub: true
+modify: stories
 tech: [node, typescript]
 code: [src/cli.ts, bin/**]
 # Started by bin/armature.mjs from the built dist/, which the code index cannot follow.

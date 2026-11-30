@@ -2,6 +2,7 @@ kind: library
 shared: false
 role: resolves the model, computes status
 tech: [typescript, yaml, ajv, picomatch]
+modify: stories
 code:
   - src/compile.ts
   - src/types.ts
@@ -48,6 +49,9 @@ writes:
 calls:
   - to: core.code-graph#index
     note: Reads the index it built, and asks it for run-time drift and reachability.
+  - to: core.stories#collect
+    change: stories
+    note: After statuses are computed, so a claim can be held against the state of what backs it. Beats then join their changes like every other element.
   - to: outside.git#commands
   - to: outside.github#pull-requests
 
@@ -56,6 +60,10 @@ rules:
   - A check that cannot look says "unchecked". It never passes silently and never guesses a finding.
   - A new warning code needs an entry in WARNING_INFO (src/types.ts) and a mention in SPEC.md section 8.
   - src/types.ts, src/refs.ts and src/style.ts are imported by the viewer. Keep them free of Node imports.
+
+todos:
+  - text: A shape read from code and tagged "modify" with one planned field is reported as shape-fields for every field the code has. The language skill says that is how a planned field is written, so the check and the skill disagree.
+    kind: bug
 
 requirements:
   - id: status-is-computed

@@ -7,7 +7,7 @@ import { git } from './repo.js';
 import { MODEL_DIR } from './paths.js';
 import { ownerOf } from './render.js';
 import { watchSources } from './watch.js';
-import { activity, docsText, formatProblems, impact, islands, orient, pathText, show, status, tagsText, techText, todos, traceText, where } from './render.js';
+import { activity, docsText, formatProblems, impact, islands, orient, pathText, show, status, storiesJson, storiesText, tagsText, techText, todos, traceText, where } from './render.js';
 import { approveChange } from './approve.js';
 import { newSince, newSinceRun, problemsAt, pruneAccepts, readBaseline, writeBaseline } from './baseline.js';
 import { diffModel, diffText } from './diff.js';
@@ -26,15 +26,19 @@ const HELP = `armature: read, check and view the architecture model in armature/
 
 Reading
   armature orient                  Short digest of the whole system
-  armature show <ref> [--depth n]  A node, node#interface, node~link, Shape, node:requirement, flow or change.
-                                A name that means several things takes the kind in front: flow:checkout
+  armature show <ref> [--depth n]  A node, node#interface, node~link, Shape, node:requirement, flow, change,
+                                story or story/beat. A name that means several things takes the kind in
+                                front: flow:checkout, story:pricing
   armature where <file>            The node that owns a file, with its rules
-  armature impact <ref> [--depth n]   What depends on a node, interface, link or shape, and what lies further along the data
+  armature impact <ref> [--depth n]   What depends on a node, interface, link or shape, what lies further along the data,
+                                and the beats of stories whose claims it backs
   armature path <node> <node>      How data gets from one node to another along the declared links
   armature trace <Shape|@tag>      Where a shape, or every field tagged @pii, is held and where it leaves the system
   armature surface [change]        Entry points and their auth, sensitive data leaving the system, secrets;
                                 with a change, only what that change adds
   armature diff [git-ref] [--json] What the model declares now against a commit or branch (default HEAD)
+  armature stories [--json]        Every story with the state of each beat's claim; --json prints the manifest a
+                                page's build reads: the stories, their beats in order and the files each renders
   armature status                  Counts per status, changes, todos
   armature docs [ref] [--loose]    Plans and documents about a node, shape, flow or change, or the whole library;
                                 --loose lists documents not yet tied to the model
@@ -80,7 +84,7 @@ Checking
 Changing the model
   armature approve <change> [--by name]   Approve a change and record who approved which elements. A person runs this
   armature rename <ref> <new>      Rename a node (new is its full id, so this also moves it), interface, link,
-                                requirement, shape, flow or change, and rewrite every reference to it
+                                requirement, shape, flow, change, story or beat, and rewrite every reference to it
 
 Viewing
   armature view [--port n] [--github] [--idle min]  Local diagram with live reload (--idle: stop after min minutes with no page open)
@@ -185,6 +189,11 @@ async function main(): Promise<void> {
       if (!args[0]) return fail('Usage: armature impact <ref> [--depth n]');
       console.log(impact(compile(root), args[0], Number(flags.depth) || 3));
       return;
+    case 'stories': {
+      const g = compile(root);
+      console.log(flags.json ? storiesJson(g) : storiesText(g));
+      return;
+    }
     case 'path':
       if (!args[1]) return fail('Usage: armature path <node> <node>');
       console.log(pathText(compile(root), args[0], args[1]));

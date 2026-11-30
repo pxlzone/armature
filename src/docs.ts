@@ -51,7 +51,7 @@ export function splitHeader(text: string): { front: string; header: Record<strin
   return { front: m[1], header: header as Record<string, unknown>, body: text.slice(m[0].length) };
 }
 
-export const REF = /\[\[\s*([A-Za-z0-9][A-Za-z0-9_.#:~-]*)\s*(?:\|[^[\]\n]*)?\]\]/g;
+export const REF = /\[\[\s*([A-Za-z0-9][A-Za-z0-9_.#:~/-]*)\s*(?:\|[^[\]\n]*)?\]\]/g;
 
 /** Every [[reference]] in the prose of a document. Code blocks and inline code are skipped. */
 export function inlineRefs(body: string): string[] {
@@ -187,7 +187,11 @@ export function collectDocs(
     for (const t of [...about, ...inlineRefs(body)]) {
       const found = resolve(t);
       if (!found) {
-        if (model) broken.add(t);
+        // "a/b" is a beat only when "a" is a story. Any other bracketed text with a slash is a path
+        // or prose, as it was before stories existed, and is left alone.
+        const slash = t.indexOf('/');
+        const prose = slash >= 0 && !about.includes(t) && !resolve(`story:${t.slice(0, slash)}`);
+        if (model && !prose) broken.add(t);
         continue;
       }
       const { also, ...hit } = found;

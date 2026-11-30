@@ -1,0 +1,20 @@
+{
+  "stories": {
+    "by": "Andrii Havryliuk",
+    "at": "2026-11-29T20:56:45.240Z",
+    "elements": [
+      "add flow claims",
+      "add interface project.model#stories",
+      "add link core.compiler>calls>core.stories#collect",
+      "add link core.model-tools>writes>project.model#stories",
+      "add node core.stories [src/story.ts]",
+      "add shape Beat",
+      "add shape Expectation",
+      "add shape Story",
+      "modify node cli [src/cli.ts, bin/**]",
+      "modify node core.answers [src/render.ts, src/codeview.ts, src/context.ts, src/diff.ts, src/summarize.ts, src/eval.ts, src/live.ts]",
+      "modify node core.compiler [src/compile.ts, src/types.ts, src/paths.ts, src/refs.ts, src/security.ts, src/docs.ts, src/deploy.ts, src/repo.ts, src/style.ts, schemas/**]",
+      "modify node core.model-tools [src/rename.ts, src/approve.ts, src/baseline.ts]"
+    ]
+  }
+}

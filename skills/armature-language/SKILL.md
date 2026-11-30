@@ -1,6 +1,6 @@
 ---
 name: armature-language
-description: Reference for the architecture model in armature/ (nodes, interfaces, shapes, links, flows, requirements, rules, changes, documents) and the armature CLI. Use whenever you read or edit any file under armature/, or need to know how the model maps to code.
+description: Reference for the architecture model in armature/ (nodes, interfaces, shapes, links, flows, requirements, rules, changes, documents, stories) and the armature CLI. Use whenever you read or edit any file under armature/, or need to know how the model maps to code.
 ---
 
 # The architecture model in `armature/`
@@ -14,14 +14,14 @@ This is how the repo plans, builds and documents. New work starts as a change in
 | Command | Use it to |
 |---|---|
 | `armature orient` | Get the system digest. Already injected at session start |
-| `armature show <ref> [--depth 2]` | Read one node, `node#interface`, `node~link`, `Shape`, `node:requirement`, flow or change |
+| `armature show <ref> [--depth 2]` | Read one node, `node#interface`, `node~link`, `Shape`, `node:requirement`, flow, change, story or `story/beat` |
 | `armature where <file>` | Find the node that owns a file, with its rules |
-| `armature impact <ref>` | See what depends on a node, interface, link or shape before changing it, what lies further along the data, and which documents name it |
+| `armature impact <ref>` | See what depends on a node, interface, link or shape before changing it, what lies further along the data, which documents name it, and which beats of a page claim something on its strength |
 | `armature path <node> <node>` | See how data gets from one node to another, step by step |
 | `armature trace <Shape\|@pii>` | See where a shape or tagged data is held and where it leaves the system |
 | `armature surface [change]` | See the entry points with their auth and the sensitive data behind them, data leaving the system, and secrets; for a change, what it adds |
 | `armature diff [git-ref]` | See what your branch changes in the model against a commit or branch, guards removed first |
-| `armature rename <ref> <new>` | Rename or move a node, or rename an interface, link, requirement, shape, flow or change. It rewrites every reference: do not do this by hand |
+| `armature rename <ref> <new>` | Rename or move a node, or rename an interface, link, requirement, shape, flow, change, story or beat. It rewrites every reference: do not do this by hand |
 | `armature map <node>` | List a node's files, most central first, with exported signatures. Read this before opening files |
 | `armature map <file>` | See one file's symbols, what it imports and who imports it |
 | `armature docs <ref>` | List the plans and written documents about a node, shape, flow or change before changing it. `--loose` lists documents not tied to the model yet |
@@ -29,6 +29,7 @@ This is how the repo plans, builds and documents. New work starts as a change in
 | `armature deps [node]` | See which nodes' code imports which, and which of those the model does not declare |
 | `armature check` | Validate after every edit under `armature/`. Fix all errors. `--only wrong` shows where the model disagrees with the code |
 | `armature drift [node]` | See what the code does that the model does not declare, what the model declares that the code does not show, and which nodes could not be checked |
+| `armature stories [--json]` | List every story with the state of each beat's claim; `--json` is the manifest a page's build reads |
 | `armature status` | Counts per status, changes with progress, todos |
 | `armature activity [--days n]` | See where commits landed, per node and by Conventional Commits type |
 | `armature todos [--kind debt]` | List tasks, tech debt and bugs noted on nodes, most urgent first |
@@ -46,6 +47,7 @@ armature/
   shapes/*.yaml        named data shapes, several per file
   flows/<id>.yaml      ordered stories across links
   changes/<id>.yaml    planned work
+  stories/<id>.yaml    optional: a page told in order, as beats
   docs/<kind>s/*.md    documents: plans, decisions, guides, runbooks, reviews, research
                        (or a folder of the repo's own, named by docs: in system.yaml)
   tech.yaml            the technologies the system is made of
@@ -68,11 +70,12 @@ The viewer's colours are set by `style:` in `system.yaml`: a built-in `palette` 
 | Link with an `id` | node `~` link | `billing.worker~refund-card` |
 | Shape | PascalCase | `ChargeJob` |
 | Requirement | node `:` slug | `billing.ledger:no-double-entry` |
-| Flow, change | slug | `checkout` |
+| Flow, change, story | slug | `checkout` |
+| Beat | story `/` beat | `pricing/refund` |
 
 A document names any of these as `[[billing.ledger]]`, `[[billing.worker#charge]]`, `[[ChargeJob]]`.
 
-A node can be written by its last segment when only one node ends with it. A name that is a node, a flow and a change at once (a change `refunds` that adds a node `refunds`) means the node; write the kind in front for the others: `flow:refunds`, `change:refunds`, also `node:` and `shape:`.
+A node can be written by its last segment when only one node ends with it. A name that is a node, a flow and a change at once (a change `refunds` that adds a node `refunds`) means the node; write the kind in front for the others: `flow:refunds`, `change:refunds`, `story:refunds`, also `node:` and `shape:`. A beat is always `story/beat`; where a reference is read, `/` is never a path.
 
 ## Node file
 
@@ -224,6 +227,33 @@ This is enforced before files are written, whichever tool writes them, and for s
 - In plan mode, a plan without a "Model change" section is sent back. "None" needs its reason, and is sent back when the plan creates files the model has no place for.
 
 `gate: off` in `system.yaml` switches the refusals off. Do not set it yourself; that edit is put to the person too.
+
+## Stories
+
+A story puts a page into the model: what it claims about the system, beat by beat, and what backs each claim. It is optional and is not architecture: a beat is not a node and needs no links.
+
+```yaml
+# armature/stories/pricing.yaml
+title: Pricing page
+headline: A buyer learns the price, then that a refund is one click.
+goal: api#checkout                  # optional: the action the story leads to
+beats:
+  - id: price
+    renders: web/app/pricing/plans.tsx   # files or globs; owned by a node like any file
+    asks: What does it cost me?
+    claim: One price per seat, charged monthly.
+    backs: [billing.worker#charge]  # nodes, node#interface, node~link, node:requirement, flows
+  - id: refund
+    renders: web/app/pricing/refund.tsx
+    claim: A refund from the admin page, the same day.
+    backs: [refunds]
+    change: refunds-page            # change, modify and retire work as on a flow
+```
+
+- Each claim is backed, unbacked or unchecked, computed from the status of what it names. Never add a field that says a claim holds.
+- `unbacked-claim` says a claim names something planned, building, stale, failing, retiring or not seen in the code. It is held back only while the beat's own open change plans or builds that backing. `bare-claim` is a claim with no `backs`. Both are incomplete warnings: they never fail a build. A `backs`, `goal` or `next` that names nothing, a shape or change in `backs`, two beats with one id, and a `renders` that matches no file are errors.
+- A beat tagged with a change is approved with its claim and what backs it. Rewording the claim afterwards is `scope-changed`. A change can say what it expects of a beat: `expects: [{ beat: pricing/refund, text: ... }]`.
+- Before you change a flow, interface or node, `armature impact` lists the beats that lean on it.
 
 ## Documents
 

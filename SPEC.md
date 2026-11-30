@@ -43,7 +43,7 @@ It is meant to be the standard way a project is planned, built and documented wi
 
 ## 4. Concepts
 
-Nine concepts, four verbs.
+Ten concepts, four verbs.
 
 | Concept | What it is |
 |---|---|
@@ -55,7 +55,8 @@ Nine concepts, four verbs.
 | **Requirement** | A testable statement about a node, tied to tests |
 | **Rule** | Guidance for whoever edits a node's code. Inherited by child nodes |
 | **Change** | A planned piece of work that groups new, modified or retiring elements |
-| **Document** | Prose about the system: a plan, decision, guide, runbook, review or research. Markdown with a header that ties it to the other eight |
+| **Document** | Prose about the system: a plan, decision, guide, runbook, review or research. Markdown with a header that ties it to the other concepts |
+| **Story** | A page told in order, as beats. Each beat holds the question a reader has there, the claim the page makes, and the elements that back the claim. Optional, and the only concept that is not architecture |
 
 **Node kinds** (closed set, each has an icon): `actor`, `app`, `service`, `worker`, `job`, `agent`, `store`, `queue`, `external`, `library`, `group`, `platform`.
 
@@ -95,6 +96,8 @@ armature/
     checkout.yaml
   changes/
     refunds.yaml
+  stories/             optional: one file per page
+    pricing.yaml
   docs/                documents, one folder per kind
     plans/
       refunds.md
@@ -111,12 +114,13 @@ armature/
 | Link, when it has an `id` | node `~` link | `billing~refund-card` |
 | Shape | PascalCase, unique per system | `ChargeJob` |
 | Requirement | node `:` slug | `billing:no-double-charge` |
-| Change, flow | slug | `refunds` |
+| Change, flow, story | slug | `refunds` |
+| Beat | story `/` beat | `pricing/refund` |
 | Any of these, inside a document | double brackets | `[[billing#charge]]`, `[[ChargeJob]]` |
 
 A node may be written by its last segments when only one node ends with them (`label-printer`). A short name that fits two nodes is an error that names both.
 
-A bare name can be a node, a shape, a flow and a change at once: a change `refunds` often adds a node `refunds` and a flow `refunds`. It resolves in one order everywhere (node by full id, shape, flow, change, node by short name), and a kind in front picks another meaning: `node:refunds`, `shape:Order`, `flow:refunds`, `change:refunds`. `armature show` says when a name has other meanings, and a document that uses such a name bare gets an `ambiguous-reference` warning.
+A bare name can be a node, a shape, a flow and a change at once: a change `refunds` often adds a node `refunds` and a flow `refunds`. It resolves in one order everywhere (node by full id, shape, flow, change, story, node by short name), and a kind in front picks another meaning: `node:refunds`, `shape:Order`, `flow:refunds`, `change:refunds`, `story:refunds`. `armature show` says when a name has other meanings, and a document that uses such a name bare gets an `ambiguous-reference` warning.
 
 ### 5.2 Node
 
@@ -300,6 +304,8 @@ A node added by a change brings everything inside it along. `after: [other-chang
 - A plan with phases is one change per phase, linked with `after:`, so each phase has its own computed status.
 - Code in a node whose change is still `proposed` is `built-unapproved`: it was written before anyone approved it.
 
+A beat has no bare form. Wherever a reference is read (`show`, `impact`, `docs`, `rename`, `covers:`, `expects:`, `backs:`, `[[...]]`), `/` is never a path, so `pricing/refund` is the beat whatever folders the repo has. `where`, `map` and `tests` take files and keep reading `a/b` as a path.
+
 ### 5.6 Document
 
 ```markdown
@@ -328,6 +334,60 @@ Other header keys are allowed and ignored.
 - **Where documents live.** New ones go in the documents folder: `armature/docs/` by default, one folder per kind. A repo whose documents already have a home names it with `docs:` in `system.yaml` (`docs: docs`); new plans then go beside the others as `<folder>/<id>-plan.md`. Every Markdown file in the documents folder is a model document and needs a `kind`. A document anywhere else in the repo (a package README) joins the model by carrying the same header, so nothing has to move.
 - **What a document holds.** Why, how to operate, what was tried and rejected. Not status, not lists of services or tables, not rules for editing code, not follow-ups: the model holds those (`rules:`, `todos:`, computed status).
 - **Decisions.** A `decision` records one choice and its reasons. It is not rewritten when the choice changes; a new decision replaces it and says so with `supersedes:`. The older one is then listed as superseded and left out of the context given to agents.
+
+### 5.7 Story
+
+A story puts a page into the model: one file per story in `armature/stories/`, the id is the file name.
+
+```yaml
+# armature/stories/pricing.yaml
+title: Pricing page
+headline: A buyer learns the price, then that a refund is one click.
+audience: A buyer comparing plans     # optional
+goal: api#checkout                    # optional: the action the story leads to
+beats:
+  - id: price
+    renders: web/app/pricing/plans.tsx
+    asks: What does it cost me?
+    claim: One price per seat, charged monthly.
+    backs: [billing.worker#charge]
+    next: refund                      # optional: only when the reader is led somewhere other than the next beat
+  - id: refund
+    renders: web/app/pricing/refund.tsx
+    asks: What if it does not fit?
+    claim: A refund from the admin page, the same day.
+    proof: The refund flow, shown as three steps.
+    backs: [refunds]                  # a flow a change is still building
+    change: refunds-page              # the beat itself is planned work
+```
+
+- `renders` names the files that draw the beat, or globs. They are ordinary source files owned by a node; a beat owns nothing. One that matches no file is an error, unless an open change adds the beat.
+- `backs` names nodes, `node#interface`, `node~link`, `node:requirement` or flows. A shape or a change there is an error: a claim cannot stand on either.
+- A beat with no `claim` (a heading, a form) is allowed and never checked. The order of beats is the order of the file; beats need no links.
+- `change`, `modify` and `retire` work on a story and on a beat. A story added by a change brings its beats along.
+- A beat is not a node: it holds no data, never appears on the architecture map and never counts against a budget.
+
+**The state of a claim** is computed, never typed: the worst of what its `backs` entries give, in the order unbacked, unchecked, backed. A claim with no `backs` is unchecked.
+
+| What `backs` names | backed | unbacked | unchecked |
+|---|---|---|---|
+| A node | built or verified | planned, building, stale, failing or retiring | |
+| An interface or a link | built or verified, and seen in the code | planned, building, stale, failing or retiring; or declared and not seen in the code | built, where nothing the code index reads shows it |
+| A requirement | verified by a current report, or confirmed by a person | failing | unverified |
+| A flow | every link it walks is backed | a link it walks is unbacked, or the flow's own change is open | otherwise |
+
+An unbacked claim is `unbacked-claim`; a claim with no `backs` is `bare-claim`. Both are in the incomplete group, so a claim never fails a build, `--fail-on wrong` included. `unbacked-claim` is held back in one case only: the beat is tagged `change:` or `modify:` with a change that is still proposed or approved, and everything that does not stand is planned or built under that same change. Stale, failing and retiring backing is always reported.
+
+**Approval.** A beat joins a change like an interface. What a person approves about it is its claim and what backs it, so both are in the approval record's line: `add beat pricing/refund: "A refund from the admin page, the same day." backed by refunds`. Rewording the claim or dropping a backing after approval is `scope-changed`. `asks`, `proof` and `renders` may be polished while the page is built. A change may also say what it expects of the beats it touches; each entry is one of its elements, text included:
+
+```yaml
+# armature/changes/refunds-page.yaml
+expects:
+  - beat: pricing/refund
+    text: Fewer readers leave the page at the refund question.
+```
+
+`armature stories` lists every story with the state of each beat. `armature stories --json` prints the manifest a page's own build reads: every story, its beats in order, the files each renders, and the commit, and nothing else from the model.
 
 ## 6. Status
 
@@ -617,7 +677,7 @@ A reader can override the theme (Auto, Light, Dark) and the palette in the viewe
 **Warnings** never block by themselves. They fall in two groups, so the ones that matter are not buried under the ones that only ask for more detail:
 
 - **Wrong: the model disagrees with the code.** Fix these first; until then, trust the code over the model. `runtime-drift` (tables, queues, workflows or routes the code uses and the model does not declare), `not-in-code` (an interface the model declares and the node's code does not register), `undeclared-import`, `overlap` (two nodes claim the same files), `shape-fields`, `stale-shape`, `source-symbol`, `verb` (reading or writing something that is neither a store nor, for reads, a queue), `reference` and `type` (names that resolve to nothing), `no-test-match`, `done-untested` (a finished change with a requirement that names no test), `stale-confirmation` (a requirement a person confirmed by reading, whose files changed since), `dropped`, `built-unapproved` (code written for a change nobody approved), `scope-changed` (a change that grew or shrank after it was approved), `report` (an unreadable test or coverage report), `deploy-missing`, `unused-reachable`, `unused-linked`, `doc-reference` (a document names something that is not in the model), `doc-header` (a document in the documents folder with no kind, or an unknown one).
-- **Incomplete: the model leaves something out, or cannot be checked.** `no-shape`, `no-requirement`, `no-code`, `coarse-link` (a link to a node, not an interface), `unowned` (files that belong to no node), `dead-code`, `undeployed`, `unknown-tech`, `ignore-reason`, `style-contrast` (the colours in `style:` make text hard to read), `unconfirmed`, `empty-change`, `unrecorded-approval`, `done-unchecked` (a finished change that nothing here can prove), `outdated-report` (a test report older than the code), `ambiguous-reference`, `ambiguous-step`, `no-auth` (an entry point that does not say who may call it), `no-security-requirement` (an entry point that reaches sensitive data with nothing proving who gets it), `undeclared-secret` (code reads a credential the model does not list), `loose-doc` (documents nothing ties to the model), `typed-status` (a plan that types its own status), `accept-reason`, `stale-accept`, `untested-requirement` (requirements of a node with code that name no test, with the test files that already exercise the node), `unread-node` (a node whose files are all in a language the index does not read, so nothing about it is checked).
+- **Incomplete: the model leaves something out, or cannot be checked.** `unbacked-claim` (a beat of a story claims what the system does not stand behind yet, section 5.7), `bare-claim` (a claim that names nothing backing it), `no-shape`, `no-requirement`, `no-code`, `coarse-link` (a link to a node, not an interface), `unowned` (files that belong to no node), `dead-code`, `undeployed`, `unknown-tech`, `ignore-reason`, `style-contrast` (the colours in `style:` make text hard to read), `unconfirmed`, `empty-change`, `unrecorded-approval`, `done-unchecked` (a finished change that nothing here can prove), `outdated-report` (a test report older than the code), `ambiguous-reference`, `ambiguous-step`, `no-auth` (an entry point that does not say who may call it), `no-security-requirement` (an entry point that reaches sensitive data with nothing proving who gets it), `undeclared-secret` (code reads a credential the model does not list), `loose-doc` (documents nothing ties to the model), `typed-status` (a plan that types its own status), `accept-reason`, `stale-accept`, `untested-requirement` (requirements of a node with code that name no test, with the test files that already exercise the node), `unread-node` (a node whose files are all in a language the index does not read, so nothing about it is checked).
 
 `armature check` prints errors, then each group with its count, and ends with a split summary; `--only wrong` (or `incomplete`, `errors`) narrows the list. With `--annotate`, wrong warnings show on a pull request as warnings and incomplete ones as quieter notices. The session digest (`armature orient`) lists the wrong count under "Needs attention". The viewer's checks chip reads, for example, "53 wrong · 197 incomplete", and its panel groups findings by code with one line on what each code means. The meaning and group of every code live in one table, `WARNING_INFO` in `src/types.ts`.
 
@@ -650,13 +710,13 @@ The MCP server gives the read-only answers (not `approve`, `rename`, `confirm` o
 |---|---|
 | `armature orient` | System digest under about 1,500 tokens: headline, nodes with role lines, flow headlines, open changes, failing and stale items |
 | `armature init` | Creates an empty `armature/` folder |
-| `armature show <ref> [--depth n]` | One node, interface, link, shape, requirement, flow or change in full. Depth is the agent's zoom. Says when the name has other meanings |
+| `armature show <ref> [--depth n]` | One node, interface, link, shape, requirement, flow, change, story or beat in full; a beat with the state of its claim and of each thing that backs it. Depth is the agent's zoom. Says when the name has other meanings |
 | `armature where <file>` | The node that owns a file, with its rules, interfaces and requirements |
-| `armature impact <ref> [--depth n]` | Everything that depends on a node, interface, link or shape: links, flows, the requirements that cover it, the documents that name it, the shapes that embed a shape (and those that embed them), and for a node what lies up to n links further along the data (default 3). For a node, what must hold: its boundaries, auth and allow-lists, the data policy for its data, its secrets, security requirements and every rule |
+| `armature impact <ref> [--depth n]` | Everything that depends on a node, interface, link or shape: links, flows, the requirements that cover it, the documents that name it, the beats of stories whose claims it backs, the shapes that embed a shape (and those that embed them), and for a node what lies up to n links further along the data (default 3). For a node, what must hold: its boundaries, auth and allow-lists, the data policy for its data, its secrets, security requirements and every rule |
 | `armature path <node> <node>` | How data gets from one node to another along the declared links, step by step |
 | `armature trace <Shape\|@tag>` | Where a shape, or every field carrying a tag such as `@pii`, is held, which links carry it, and which outside systems it leaves to |
 | `armature surface [change]` | The security surface: entry points with their auth, callers and the sensitive data behind them, tagged data leaving the system and whether its policy allows it, secrets declared and read in code, protected and client nodes. With a change, only what the change adds or alters, and its security errors |
-| `armature diff [git-ref] [--json]` | What the model declares now against a commit, branch or tag (default HEAD): nodes, interfaces, links, shapes and fields, flows, requirements and changes added, changed or removed. First, under "Guards removed", every boundary, auth, allow-list, requirement or data policy that is gone and every ignore, accept or allowed destination that is new. The review of a pull request's effect on the architecture |
+| `armature diff [git-ref] [--json]` | What the model declares now against a commit, branch or tag (default HEAD): nodes, interfaces, links, shapes and fields, flows, stories and beats (a reworded claim, a backing added or dropped), requirements and changes added, changed or removed. First, under "Guards removed", every boundary, auth, allow-list, requirement or data policy that is gone and every ignore, accept or allowed destination that is new. The review of a pull request's effect on the architecture |
 | `armature map [node or file] [--budget n]` | Ranked files with exported signatures for a node, one file's symbols, imports and importers, or the whole repo |
 | `armature symbol <name>` | Where a symbol is defined and who imports it |
 | `armature deps [node]` | Which nodes import which, against the declared links |
@@ -675,13 +735,14 @@ The MCP server gives the read-only answers (not `approve`, `rename`, `confirm` o
 | `armature islands [node]` | Dead code by node |
 | `armature tech [id]` | Technologies, or who uses one |
 | `armature tags [tag]` | The tags nodes carry, or the nodes that carry one |
+| `armature stories [--json]` | Every story with the state of each beat's claim; `--json` prints the manifest a page's build reads (section 5.7). Not an MCP tool: `show`, `impact` and `diff` reach stories |
 | `armature status` | Counts per status, per change |
 | `armature todos [--kind debt]` | Tasks, tech debt and bugs noted on nodes, most urgent first |
 | `armature activity [--days n] [--github]` | Commits and pull requests per node, by Conventional Commits type |
 | `armature confirm [Shape...]` | Records that a shape's fields match its source now |
 | `armature confirm <node:requirement> [--by name]` | Records that a person read the node's files and found the requirement true, for what no test reaches (configuration). Stored in `armature/confirmed.lock.json` with a hash of the text and the files; any edit to either makes it `stale-confirmation`. A failing test overrules it. A person runs this; the gate asks before an agent does |
 | `armature approve <change> [--by name]` | Sets a change to approved and records who approved which elements. Run by a person |
-| `armature rename <ref> <new>` | Renames a node (the new name is its full id, so this also moves it between groups), an interface, a named link, a requirement, a shape, a flow or a change, and rewrites every reference in the model, the lock files and the documents. Names the test titles it leaves for a person |
+| `armature rename <ref> <new>` | Renames a node (the new name is its full id, so this also moves it between groups), an interface, a named link, a requirement, a shape, a flow, a change, a story or a beat, and rewrites every reference in the model (a beat's `backs` among them), the lock files and the documents. Names the test titles it leaves for a person |
 | `armature sync-rules [--check]` | Regenerates the rule files |
 | `armature mcp` | Runs the MCP server on stdio |
 | `armature view` | Starts the local viewer with live reload |

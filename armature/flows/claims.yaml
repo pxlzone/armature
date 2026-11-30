@@ -1,0 +1,16 @@
+headline: A page's claim names the part of the system that backs it. The check says when that part does not stand.
+trigger: A person or an agent runs armature check on a model that has stories
+change: stories
+steps:
+  - coding-agent -> cli#commands
+  - cli -> core.compiler#compile
+  - step: core.compiler -> core.stories#collect
+    note: With the repo's file list, the compiler's own resolver, and the status it has already computed for every node, interface, link and requirement.
+  - step: project.model#stories -> core.stories
+    note: Each story file, its beats in the order they are written.
+  - step: core.stories#collect -> core.compiler
+    note: The stories, each beat backed, unbacked or unchecked, and the problems found.
+  - step: core.compiler#compile -> cli
+    note: The graph, with the stories and their problems beside everything else.
+  - step: cli#commands -> coding-agent
+    note: Which claims the system does not stand behind, and why. They are warnings, so the check still passes.
