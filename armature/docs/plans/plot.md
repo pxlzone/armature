@@ -63,9 +63,9 @@ One more lens in the viewer, shown only when the model has stories. It does not 
 - **A beat is a tile** inside its story, top to bottom in the order of the file. The tile holds the beat's number in the story, its id and its question. Its border and a small mark with a word say how its claim stands: backed, unbacked, unchecked, or no claim. A beat or a story that a change adds is dashed, as planned nodes are; one a change alters or retires carries the same marks as on the architecture map.
 - **Lines are the ways through.** A plain line from each beat to the next. A `next` jump as a curved line inside the story. A `leads` as a line that leaves the story for another story or beat. From a story's last beat, a line to its goal, drawn as the goal's own tile from the architecture (the interface and its node), so the plot ends in the system.
 - **Expand all** shows every beat of every story: the whole plot.
-- **Picking a beat** opens, in the panel: the question, the claim, the proof, the state of the claim with each thing that backs it and that thing's status, the files that draw the beat, the changes that touch it with what each expects, and where it leads. Picking a backing switches to the Structure lens with that element selected. In the Structure lens, a node's panel already lists the beats that lean on it (impact); each now opens the beat in the plot.
-- **Picking a story** opens its headline, audience, goal, and its findings.
-- **The Work lens** keeps working on the plot: picking a change lights up the beats and stories it adds, alters or retires.
+- **Picking a beat** opens, in the panel: the question, the claim, the proof, the state of the claim with each thing that backs it and that thing's status, where it leads and what leads to it, the changes that touch it with what each expects, the files that draw the beat, and its pictures. Picking a backing that is a node, or belongs to one, switches to the Structure lens with that node selected.
+- **Picking a story** opens its headline, audience, how a reader gets there, its goal, its beats and its findings. Picking a goal lists the stories that end in it.
+- **A change shows on the plot**: a beat or a story an open change adds is dashed, one it alters or retires has a heavier border, and the panel names the change and opens it in the Work lens.
 
 ### Pictures of a beat
 
@@ -94,8 +94,15 @@ How a page performs is not part of the model, as the rules for stories already s
 - **Deriving the ways between pages from the code.** Reading links out of components would guess which link belongs to which beat, and would call a footer link a turn of the plot. A page's author says where a beat leads.
 - **`next` for other pages too.** `next` replaces the following beat; a link to another page adds a way and replaces nothing. One word for both would make every card on a page end its story.
 
+## Decided while building
+
+- **No layout engine.** Stories are columns, beats run down them, and columns fill rows so that the picture stays near the shape of a screen. The same model always draws the same picture, and it is tested without a browser.
+- **A shared goal is drawn once**, and every story that ends there meets at it.
+- **Stories in a loop** keep the place they were first reached in, breadth first from the entries.
+- **The breaks are said only once a model uses `entry` or `leads`.** A model with stories written before the plot gets no new warning.
+- **The static export has no pictures.** It has no server to ask; the map itself is whole.
+
 ## Open questions
 
-- Whether a goal shared by many stories (a contact form most pages end in) is drawn once, with all lines meeting, or once per story. Once reads as the truth of the site; per story is easier to lay out.
-- The order of stories when the plot has a loop (a case leads back to the list of cases).
-- Whether the static export (`armature export`) carries the pictures or leaves them out.
+- A beat's panel in the Structure lens does not yet list the beats that lean on a node; `armature impact` does.
+- The Work lens still lights up only the architecture when a change is picked.

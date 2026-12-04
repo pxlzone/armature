@@ -345,6 +345,7 @@ title: Pricing page
 headline: A buyer learns the price, then that a refund is one click.
 audience: A buyer comparing plans     # optional
 goal: api#checkout                    # optional: the action the story leads to
+entry: true                           # optional: readers arrive here from outside (search, a link)
 beats:
   - id: price
     renders: web/app/pricing/plans.tsx
@@ -352,6 +353,7 @@ beats:
     claim: One price per seat, charged monthly.
     backs: [billing.worker#charge]
     next: refund                      # optional: only when the reader is led somewhere other than the next beat
+    leads: [plans, plans/compare]     # optional: where the beat sends a reader on another page
   - id: refund
     renders: web/app/pricing/refund.tsx
     asks: What if it does not fit?
@@ -365,7 +367,12 @@ beats:
 - `backs` names nodes, `node#interface`, `node~link`, `node:requirement` or flows. A shape or a change there is an error: a claim cannot stand on either.
 - A beat with no `claim` (a heading, a form) is allowed and never checked. The order of beats is the order of the file; beats need no links.
 - `change`, `modify` and `retire` work on a story and on a beat. A story added by a change brings its beats along.
-- A beat is not a node: it holds no data, never appears on the architecture map and never counts against a budget.
+- `leads` names stories, or beats of other stories as `story/beat`: every way the beat offers to another page. It adds ways, and the next beat in the file still follows; `next` is a jump inside the same story. One that names nothing, or the beat's own story, is an error. `entry: true` on a story says readers arrive there from outside. Neither is part of what a person approves about a beat.
+- A beat is not a node: it holds no data, never appears on the architecture map and never counts against a budget. Beats have a map of their own, the plot.
+
+**The plot** is the whole site's story: every story, every beat in order, and the ways a reader can take. A way is one of four kinds: to the following beat, a `next` jump, a `leads` to another story or one of its beats, and from a story's last beat to its `goal`. Stories come in the order a reader can reach them, entries first. It is computed from the stories, never typed, and the Plot lens draws it (section 7.2). Once any story is an entry or any beat leads somewhere, two breaks are reported, both in the incomplete group: `unreached-story` (no beat leads to the story and it is not an entry) and `dead-end-story` (the story has no goal and its last beat leads nowhere). A model whose stories use neither word gets no such warning.
+
+`stories.pictures:` in `system.yaml` may name a folder of pictures of beats, as `<story>/<beat>-<width>[-<n>].jpg`, `.png` or `.webp`. The viewer shows them in a beat's panel when they are there. Armature never makes them, and the folder need not be committed.
 
 **The state of a claim** is computed, never typed: the worst of what its `backs` entries give, in the order unbacked, unchecked, backed. A claim with no `backs` is unchecked.
 
@@ -387,7 +394,7 @@ expects:
     text: Fewer readers leave the page at the refund question.
 ```
 
-`armature stories` lists every story with the state of each beat. `armature stories --json` prints the manifest a page's own build reads: every story, its beats in order, the files each renders, and the commit, and nothing else from the model.
+`armature stories` lists every story with the state of each beat. `armature stories --json` prints the manifest a page's own build reads: every story and whether it is an entry, its beats in order, the files each renders and where each leads, and the commit, and nothing else from the model.
 
 ## 6. Status
 
@@ -628,6 +635,7 @@ One diagram, switchable overlays.
 | Lens | Shows |
 |---|---|
 | **Structure** | Default. Status borders |
+| **Plot** | Only when the model has stories. A map of its own, in place of the architecture: every story as a column, every beat as a tile in the order of its file with its number, its question and how its claim stands (a mark and a word, not colour alone), a line for every way, and each goal as one tile where the stories that end there meet. A closed story is one tile with its count of beats and of claims that do not stand; Expand all shows every beat. Picking a beat opens its question, claim, proof, what backs it with the status of each, where it leads, the changes that touch it and its pictures; picking what backs it opens that node on the architecture map |
 | **Flow** | Pick a flow and play it step by step |
 | **Data** | Pick a shape or a field; every interface, link and store it touches lights up |
 | **Tests** | Coverage ring and pass or fail per node; requirement list on click |
@@ -677,7 +685,7 @@ A reader can override the theme (Auto, Light, Dark) and the palette in the viewe
 **Warnings** never block by themselves. They fall in two groups, so the ones that matter are not buried under the ones that only ask for more detail:
 
 - **Wrong: the model disagrees with the code.** Fix these first; until then, trust the code over the model. `runtime-drift` (tables, queues, workflows or routes the code uses and the model does not declare), `not-in-code` (an interface the model declares and the node's code does not register), `undeclared-import`, `overlap` (two nodes claim the same files), `shape-fields`, `stale-shape`, `source-symbol`, `verb` (reading or writing something that is neither a store nor, for reads, a queue), `reference` and `type` (names that resolve to nothing), `no-test-match`, `done-untested` (a finished change with a requirement that names no test), `stale-confirmation` (a requirement a person confirmed by reading, whose files changed since), `dropped`, `built-unapproved` (code written for a change nobody approved), `scope-changed` (a change that grew or shrank after it was approved), `report` (an unreadable test or coverage report), `deploy-missing`, `unused-reachable`, `unused-linked`, `doc-reference` (a document names something that is not in the model), `doc-header` (a document in the documents folder with no kind, or an unknown one).
-- **Incomplete: the model leaves something out, or cannot be checked.** `unbacked-claim` (a beat of a story claims what the system does not stand behind yet, section 5.7), `bare-claim` (a claim that names nothing backing it), `no-shape`, `no-requirement`, `no-code`, `coarse-link` (a link to a node, not an interface), `unowned` (files that belong to no node), `dead-code`, `undeployed`, `unknown-tech`, `ignore-reason`, `style-contrast` (the colours in `style:` make text hard to read), `unconfirmed`, `empty-change`, `unrecorded-approval`, `done-unchecked` (a finished change that nothing here can prove), `outdated-report` (a test report older than the code), `ambiguous-reference`, `ambiguous-step`, `no-auth` (an entry point that does not say who may call it), `no-security-requirement` (an entry point that reaches sensitive data with nothing proving who gets it), `undeclared-secret` (code reads a credential the model does not list), `loose-doc` (documents nothing ties to the model), `typed-status` (a plan that types its own status), `accept-reason`, `stale-accept`, `untested-requirement` (requirements of a node with code that name no test, with the test files that already exercise the node), `unread-node` (a node whose files are all in a language the index does not read, so nothing about it is checked).
+- **Incomplete: the model leaves something out, or cannot be checked.** `unbacked-claim` (a beat of a story claims what the system does not stand behind yet, section 5.7), `unreached-story` (no beat leads to a story and it is not an entry), `dead-end-story` (a story with no goal whose last beat leads nowhere), `bare-claim` (a claim that names nothing backing it), `no-shape`, `no-requirement`, `no-code`, `coarse-link` (a link to a node, not an interface), `unowned` (files that belong to no node), `dead-code`, `undeployed`, `unknown-tech`, `ignore-reason`, `style-contrast` (the colours in `style:` make text hard to read), `unconfirmed`, `empty-change`, `unrecorded-approval`, `done-unchecked` (a finished change that nothing here can prove), `outdated-report` (a test report older than the code), `ambiguous-reference`, `ambiguous-step`, `no-auth` (an entry point that does not say who may call it), `no-security-requirement` (an entry point that reaches sensitive data with nothing proving who gets it), `undeclared-secret` (code reads a credential the model does not list), `loose-doc` (documents nothing ties to the model), `typed-status` (a plan that types its own status), `accept-reason`, `stale-accept`, `untested-requirement` (requirements of a node with code that name no test, with the test files that already exercise the node), `unread-node` (a node whose files are all in a language the index does not read, so nothing about it is checked).
 
 `armature check` prints errors, then each group with its count, and ends with a split summary; `--only wrong` (or `incomplete`, `errors`) narrows the list. With `--annotate`, wrong warnings show on a pull request as warnings and incomplete ones as quieter notices. The session digest (`armature orient`) lists the wrong count under "Needs attention". The viewer's checks chip reads, for example, "53 wrong · 197 incomplete", and its panel groups findings by code with one line on what each code means. The meaning and group of every code live in one table, `WARNING_INFO` in `src/types.ts`.
 

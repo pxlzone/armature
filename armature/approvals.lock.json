@@ -1,4 +1,30 @@
 {
+  "plot": {
+    "by": "Andrii Havryliuk",
+    "at": "2026-12-04T21:38:54.332Z",
+    "elements": [
+      "add flow plot",
+      "add interface viewer.server#picture",
+      "add link core.compiler>calls>core.plot#build",
+      "add link viewer.app>calls>viewer.server#picture",
+      "add node core.plot [src/plot.ts]",
+      "add requirement core.stories:leads-resolve",
+      "add requirement core.stories:manifest-lists-ways",
+      "add requirement viewer.app:plot-crosses-pages",
+      "add requirement viewer.app:plot-draws-every-beat",
+      "add requirement viewer.app:plot-is-optional",
+      "add requirement viewer.app:plot-opens-backing",
+      "add requirement viewer.app:plot-shows-standing",
+      "add requirement viewer.server:pictures-stay-in-their-folder",
+      "add shape Plot",
+      "add shape PlotWay",
+      "modify node core.stories [src/story.ts]",
+      "modify node viewer.app [viewer/src/**, viewer/index.html]",
+      "modify node viewer.server [src/server.ts]",
+      "modify shape Beat",
+      "modify shape Story"
+    ]
+  },
   "stories": {
     "by": "Andrii Havryliuk",
     "at": "2026-11-29T20:56:45.240Z",

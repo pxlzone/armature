@@ -80,6 +80,57 @@ function forReview(graph: Graph, root: string): Graph {
  * Approves a change for the person looking at the viewer. Refused unless the request comes from the
  * page this server gave out: its own host and origin, and the token only that page holds.
  */
+const PICTURE_TYPES: Record<string, string> = { jpg: 'image/jpeg', jpeg: 'image/jpeg', png: 'image/png', webp: 'image/webp' };
+const PICTURE_ID = /^[a-z0-9][a-z0-9_-]*$/;
+
+/** A picture's file name for a beat: <beat>-<width>[-<n>].<image type>. Null when the name is anything else. */
+function pictureParts(beat: string, name: string): { width: number; n: number; type: string } | null {
+  const m = /^(.+)-(\d{2,5})(?:-(\d{1,3}))?\.(jpe?g|png|webp)$/i.exec(name);
+  if (!m || m[1] !== beat) return null;
+  return { width: Number(m[2]), n: Number(m[3] ?? 1), type: PICTURE_TYPES[m[4]!.toLowerCase()]! };
+}
+
+/** The story's folder inside the pictures folder, or null when it is not a real folder inside it. */
+function pictureDir(root: string, folder: string | undefined, story: string): string | null {
+  if (!folder || !PICTURE_ID.test(story)) return null;
+  try {
+    const base = fs.realpathSync(path.join(root, folder));
+    const dir = fs.realpathSync(path.join(base, story));
+    return dir.startsWith(base + path.sep) && fs.statSync(dir).isDirectory() ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The pictures of one beat in the folder the model names (`stories.pictures:`), widest last. Armature
+ * never makes them; whatever wrote the folder named them <story>/<beat>-<width>[-<n>].jpg|png|webp.
+ */
+export function beatPictures(root: string, folder: string | undefined, story: string, beat: string): Array<{ name: string; width: number; n: number }> {
+  const dir = PICTURE_ID.test(beat) ? pictureDir(root, folder, story) : null;
+  if (!dir) return [];
+  const out: Array<{ name: string; width: number; n: number }> = [];
+  for (const name of fs.readdirSync(dir)) {
+    const p = pictureParts(beat, name);
+    if (p) out.push({ name, width: p.width, n: p.n });
+  }
+  return out.sort((a, b) => a.width - b.width || a.n - b.n);
+}
+
+/** One picture of a beat. Only from the pictures folder, only an image type, and never through a link that leaves it. */
+export function readPicture(root: string, folder: string | undefined, story: string, beat: string, name: string): { type: string; body: Buffer } | null {
+  const dir = PICTURE_ID.test(beat) ? pictureDir(root, folder, story) : null;
+  const parts = pictureParts(beat, name);
+  if (!dir || !parts || name.includes('/') || name.includes('\\')) return null;
+  try {
+    const file = fs.realpathSync(path.join(dir, name));
+    if (path.dirname(file) !== dir) return null;
+    return { type: parts.type, body: fs.readFileSync(file) };
+  } catch {
+    return null;
+  }
+}
+
 export function approveFromPage(root: string, token: string, req: Pick<http.IncomingMessage, 'headers'>, body: string): { status: number; ok: boolean; message: string } {
   const host = req.headers.host ?? '';
   const origin = req.headers.origin;
@@ -206,6 +257,28 @@ export function serve(root: string, port: number, github: boolean, opts: { idleM
         res.writeHead(out.status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
         res.end(JSON.stringify({ ok: out.ok, message: out.message }));
       });
+      return;
+    }
+    if (url === '/picture') {
+      // With a name: that one image. Without: the names of the beat's pictures.
+      const q = new URL(req.url ?? '/', 'http://x').searchParams;
+      const story = q.get('story') ?? '';
+      const beat = q.get('beat') ?? '';
+      let folder: string | undefined;
+      try {
+        folder = compile(root).system.pictures;
+      } catch {
+        folder = undefined;
+      }
+      const name = q.get('name');
+      if (name === null) {
+        res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+        res.end(JSON.stringify(beatPictures(root, folder, story, beat)));
+        return;
+      }
+      const picture = readPicture(root, folder, story, beat, name);
+      res.writeHead(picture ? 200 : 404, { 'content-type': picture?.type ?? 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' });
+      res.end(picture?.body ?? 'Not found');
       return;
     }
     if (url === '/doc') {

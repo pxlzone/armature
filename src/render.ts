@@ -441,7 +441,8 @@ function beatBlock(b: Beat, full: boolean): string[] {
     for (const x of b.backing) out.push(`${pad}  ${backingLine(x)}`);
   } else if (b.claim) out.push(`${pad}backed by: nothing named, so the claim is unchecked`);
   if (b.renders.length) out.push(`${pad}renders: ${b.renders.join(', ')}${b.files.length && b.files.join(', ') !== b.renders.join(', ') ? ` (${b.files.length} file${b.files.length === 1 ? '' : 's'})` : ''}`);
-  if (b.next) out.push(`${pad}leads to: ${b.story}/${b.next}`);
+  if (b.next) out.push(`${pad}next: ${b.story}/${b.next}`);
+  if (b.leads?.length) out.push(`${pad}leads to: ${b.leads.join(', ')}`);
   if (b.change) out.push(`${pad}change: ${b.change}`);
   if (b.modify) out.push(`${pad}being altered by change: ${b.modify}`);
   if (b.retire) out.push(`${pad}being retired by change: ${b.retire}`);
@@ -452,6 +453,7 @@ function showStory(st: Story): string {
   const out = [`story ${st.id}: ${st.title}${storyCounts(st)}`];
   if (st.headline) out.push(`  headline: ${st.headline}`);
   if (st.audience) out.push(`  audience: ${st.audience}`);
+  if (st.entry) out.push('  entry: readers arrive here from outside');
   if (st.goal) out.push(`  goal: ${st.goal}`);
   if (st.change) out.push(`  change: ${st.change}`);
   if (st.modify) out.push(`  being altered by change: ${st.modify}`);
@@ -482,12 +484,13 @@ export function storiesText(g: Graph): string {
 
 /**
  * What "armature stories --json" prints: the manifest a page's build reads. Every story, its beats in
- * order and the files each renders, and the commit. Nothing else from the model.
+ * order with the files each renders and where it leads, whether a story is an entry, and the commit.
+ * Nothing else from the model.
  */
 export function storiesJson(g: Graph): string {
   const manifest = {
     commit: g.snapshot?.commit ?? null,
-    stories: (g.stories ?? []).map((st) => ({ id: st.id, title: st.title, file: st.file, beats: st.beats.map((b) => ({ id: b.id, ref: b.ref, files: b.files })) })),
+    stories: (g.stories ?? []).map((st) => ({ id: st.id, title: st.title, file: st.file, entry: st.entry === true, beats: st.beats.map((b) => ({ id: b.id, ref: b.ref, files: b.files, leads: b.leads ?? [] })) })),
   };
   return JSON.stringify(manifest, null, 2);
 }

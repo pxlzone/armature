@@ -47,9 +47,9 @@ export function declared(g: Graph): Facts {
   }
   for (const f of g.flows) out.set(`flow ${f.id}`, drop({ headline: f.headline, trigger: f.trigger ?? '', steps: f.steps.map((s) => s.text.trim()).join(' ; '), ...tags(f) }));
   for (const st of g.stories ?? []) {
-    out.set(`story ${st.id}`, drop({ title: st.title, headline: st.headline, audience: st.audience ?? '', goal: st.goal ?? '', beats: st.beats.map((b) => b.id).join(', '), ...tags(st) }));
+    out.set(`story ${st.id}`, drop({ title: st.title, headline: st.headline, audience: st.audience ?? '', goal: st.goal ?? '', entry: st.entry ? 'yes' : '', beats: st.beats.map((b) => b.id).join(', '), ...tags(st) }));
     // A changed promise is the part a reviewer must see: the claim and what backs it are facts of their own.
-    for (const b of st.beats) out.set(`beat ${b.ref}`, drop({ claim: b.claim ?? '', backs: join(b.backs), asks: b.asks ?? '', proof: b.proof ?? '', renders: join(b.renders), next: b.next ?? '', ...tags(b) }));
+    for (const b of st.beats) out.set(`beat ${b.ref}`, drop({ claim: b.claim ?? '', backs: join(b.backs), asks: b.asks ?? '', proof: b.proof ?? '', renders: join(b.renders), next: b.next ?? '', leads: join(b.leads ?? []), ...tags(b) }));
   }
   for (const c of g.changes) out.set(`change ${c.id}`, drop({ title: c.title, state: c.state, after: join(c.after), expects: (c.expects ?? []).map((e) => `${e.beat}: ${e.text}`).join(' | ') }));
   return out;

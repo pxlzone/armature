@@ -9,14 +9,19 @@ import { DiffView, LiveBar, SessionSheet, SessionTop, editedSpots, liveFiles, li
 import { FileList } from './FileList.tsx';
 import { ROW } from './files.ts';
 import { applyStyle } from './theme.ts';
+import { PlotMap } from './Plot.tsx';
 import { SettingsButton, SettingsDialog, changedFromDefault, loadSettings, saveSettings, type ViewSettings } from './Settings.tsx';
 
-export type Lens = 'structure' | 'flow' | 'data' | 'tests' | 'work' | 'review' | 'docs' | 'activity' | 'code' | 'rules';
+export type Lens = 'structure' | 'plot' | 'flow' | 'data' | 'tests' | 'work' | 'review' | 'docs' | 'activity' | 'code' | 'rules';
 export type Selection = { type: 'node' | 'edge'; id: string } | null;
 
 const LENSES: Array<[Lens, string]> = [
-  ['structure', 'Structure'], ['flow', 'Flow'], ['data', 'Data'], ['tests', 'Tests'], ['work', 'Work'], ['review', 'To approve'], ['docs', 'Docs'], ['activity', 'Activity'], ['code', 'Code'], ['rules', 'Rules'],
+  ['structure', 'Structure'], ['plot', 'Plot'], ['flow', 'Flow'], ['data', 'Data'], ['tests', 'Tests'], ['work', 'Work'], ['review', 'To approve'], ['docs', 'Docs'], ['activity', 'Activity'], ['code', 'Code'], ['rules', 'Rules'],
 ];
+/** The lenses a model has: the plot is there only when it has stories. */
+export function lensesFor(graph: Pick<Graph, 'stories'>): Array<[Lens, string]> {
+  return LENSES.filter(([id]) => id !== 'plot' || (graph.stories?.length ?? 0) > 0);
+}
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
 const DIM = 0.15;
@@ -998,7 +1003,8 @@ export function App() {
           </nav>
           <span className="spacer" />
           <div className="tabs" role="tablist" aria-label="Lens">
-            {LENSES.map(([id, label]) => (
+            {/* The plot is there only for a model that has stories. */}
+            {lensesFor(graph).map(([id, label]) => (
               <button key={id} role="tab" aria-selected={lens === id} className={lens === id ? 'on' : ''} onClick={() => { if (id !== lens) clearPicks(); setLens(id); setShowProblems(false); setSel(null); }}>
                 {label}
                 {id === 'review' && pending.length > 0 && <span className="count" aria-label={`${pending.length} waiting`}>{pending.length}</span>}
@@ -1009,7 +1015,7 @@ export function App() {
         <div className="top-row second">
           <div className="headline">{headline}</div>
           <span className="spacer" />
-          <button className="chip" onClick={() => { if (expanded.size) { fitNext.current = true; setExpanded(new Set()); } else expandAll(); }}>{expanded.size ? 'Collapse all' : 'Expand all'}</button>
+          {lens !== 'plot' && <button className="chip" onClick={() => { if (expanded.size) { fitNext.current = true; setExpanded(new Set()); } else expandAll(); }}>{expanded.size ? 'Collapse all' : 'Expand all'}</button>}
           <button
             className={`chip checks ${errors ? 'err' : wrongCount ? 'warn' : ''}${showProblems ? ' open' : ''}`}
             onClick={() => { setShowProblems(!showProblems); setSel(null); }}
@@ -1027,7 +1033,14 @@ export function App() {
           {settingsOpen && <SettingsDialog s={settings} set={updateSettings} plannedCount={plannedCount} modelPalette={modelStyle?.palette} onClose={closeSettings} />}
         </div>
       </header>}
-      <div className="main">
+      <div className={`main${lens === 'plot' ? ' plot-on' : ''}`}>
+        {lens === 'plot' && (
+          <PlotMap
+            graph={graph}
+            openNode={(id) => { clearPicks(); setShowProblems(false); setLens('structure'); goTo(id); }}
+            openChange={(id) => { clearPicks(); setSel(null); setShowProblems(false); setLens('work'); setChangeId(id); }}
+          />
+        )}
         <div className="canvas">
           <svg
             ref={svgRef}
