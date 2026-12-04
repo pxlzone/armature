@@ -1,7 +1,7 @@
 {
   "plot": {
     "by": "Andrii Havryliuk",
-    "at": "2026-12-04T21:38:54.332Z",
+    "at": "2026-12-04T22:33:08.777Z",
     "elements": [
       "add flow plot",
       "add interface viewer.server#picture",
@@ -10,6 +10,8 @@
       "add node core.plot [src/plot.ts]",
       "add requirement core.stories:leads-resolve",
       "add requirement core.stories:manifest-lists-ways",
+      "add requirement viewer.app:a-change-shows-on-the-plot",
+      "add requirement viewer.app:nodes-list-their-beats",
       "add requirement viewer.app:plot-crosses-pages",
       "add requirement viewer.app:plot-draws-every-beat",
       "add requirement viewer.app:plot-is-optional",
