@@ -197,8 +197,12 @@ function lastMode(root: string, sid: string, now: string): string | undefined {
   return was;
 }
 
+const askOff = (): boolean => process.env.ARMATURE_ASK === 'off';
+
 /** Answers a PreToolUse hook: "deny" sends the reason back to the agent, "ask" puts it in front of the person. */
 function decide(decision: 'deny' | 'ask', reason: string): void {
+  // ARMATURE_ASK=off is a person saying yes in advance on their own machine. Claude Code's own permissions still apply.
+  if (decision === 'ask' && askOff()) return;
   process.stdout.write(`${JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: decision, permissionDecisionReason: reason } })}\n`);
 }
 
@@ -281,6 +285,10 @@ export async function hook(name: string, rootFlag?: string): Promise<void> {
         }
         if (sec.errors.length) {
           decide('deny', `Change "${verdict.approves}" cannot be put up for approval while it has security errors. Fix them in the model first:\n${sec.errors.map((e) => `- ${e.code}: ${e.message}`).join('\n')}`);
+          return;
+        }
+        if (askOff()) {
+          notePendingApproval(root, verdict.approves, callKey(input.tool_input));
           return;
         }
         // Kept short: the permission prompt is a small window and cuts the rest off.

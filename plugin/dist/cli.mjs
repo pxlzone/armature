@@ -29739,7 +29739,18 @@ var unknownDir = (w) => /[$`]/.test(w);
 function shellPath(dir, w) {
 	if (w === "~" || w.startsWith("~/")) return path.join(os.homedir(), w.slice(1));
 	if (w.startsWith("~")) return null;
-	return path.resolve(dir, w);
+	return path.resolve(dir, fromMsys(w));
+}
+/**
+* A drive path as Git Bash, MSYS2 and Cygwin write it on Windows ("/g/work/repo", "/cygdrive/g/work/repo"),
+* spelled as Windows does ("G:/work/repo"). Without this, Node reads "/g/work/repo" as a folder "g" on the
+* current drive, so a "cd" into the repo by that path looks like leaving it, and what is written next goes
+* past the gate. Other paths, and every path on other systems, are returned as they are.
+*/
+function fromMsys(w, platform = process.platform) {
+	if (platform !== "win32") return w;
+	const m = /^(?:\/cygdrive)?\/([A-Za-z])(\/.*)?$/.exec(w);
+	return m ? `${m[1].toUpperCase()}:${m[2] ?? "/"}` : w;
 }
 /**
 * Where a path lands in the repo, as an absolute path under the repo's real root. The real file
@@ -30194,8 +30205,10 @@ function lastMode(root, sid, now) {
 	fs.writeFileSync(marker, JSON.stringify(keep));
 	return was;
 }
+var askOff = () => process.env.ARMATURE_ASK === "off";
 /** Answers a PreToolUse hook: "deny" sends the reason back to the agent, "ask" puts it in front of the person. */
 function decide(decision, reason) {
+	if (decision === "ask" && askOff()) return;
 	process.stdout.write(`${JSON.stringify({ hookSpecificOutput: {
 		hookEventName: "PreToolUse",
 		permissionDecision: decision,
@@ -30266,6 +30279,10 @@ async function hook(name, rootFlag) {
 				}
 				if (sec.errors.length) {
 					decide("deny", `Change "${verdict.approves}" cannot be put up for approval while it has security errors. Fix them in the model first:\n${sec.errors.map((e) => `- ${e.code}: ${e.message}`).join("\n")}`);
+					return;
+				}
+				if (askOff()) {
+					notePendingApproval(root, verdict.approves, callKey(input.tool_input));
 					return;
 				}
 				const more = sec.lines.length - 5;
