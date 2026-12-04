@@ -101,6 +101,9 @@ export function App() {
     return { lens: LENSES.some(([id]) => id === l) ? (l as Lens) : null, change: q.get('change'), session: q.get('view') === 'session', pick: q.get('session') };
   }, []);
   const [lens, setLens] = useState<Lens>(linked.lens ?? (linked.change ? 'work' : 'structure'));
+  /** What the Plot lens was asked to show from another lens: a beat or a story, or a change. */
+  const [plotPick, setPlotPick] = useState<string | null>(null);
+  const [plotChange, setPlotChange] = useState<string | null>(null);
   const [sel, setSel] = useState<Selection>(null);
   const [hover, setHover] = useState<string | null>(null);
   const [hoverEdge, setHoverEdge] = useState<string | null>(null);
@@ -649,6 +652,8 @@ export function App() {
 
   // What a lens has picked (a flow, a shape, a change) belongs to that lens; leaving it clears the pick.
   const clearPicks = (): void => {
+    setPlotPick(null);
+    setPlotChange(null);
     setFlowId(null);
     setStep(-1);
     setPlaying(false);
@@ -1039,6 +1044,9 @@ export function App() {
             graph={graph}
             openNode={(id) => { clearPicks(); setShowProblems(false); setLens('structure'); goTo(id); }}
             openChange={(id) => { clearPicks(); setSel(null); setShowProblems(false); setLens('work'); setChangeId(id); }}
+            pickOnOpen={plotPick}
+            changeId={plotChange}
+            clearChange={() => setPlotChange(null)}
           />
         )}
         <div className="canvas">
@@ -1194,6 +1202,8 @@ export function App() {
           isInside={isInside}
           docPath={docPath}
           openDoc={setDocPath}
+          openBeat={(ref) => { clearPicks(); setSel(null); setShowProblems(false); setPlotPick(ref); setLens('plot'); }}
+          showOnPlot={(id) => { clearPicks(); setSel(null); setShowProblems(false); setPlotChange(id); setLens('plot'); }}
         />}
       </div>
       {sessionMode && <SessionSheet session={session} graph={graph} ix={ix} goTo={(id) => { setDiffPath(null); goTo(id); }} openDiff={setDiffPath} />}

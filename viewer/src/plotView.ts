@@ -204,3 +204,23 @@ export function buildPlotView(g: Graph, open: Set<string>): PlotView {
   }
   return { tiles: [...tiles.values()], lines: [...lines.values()], width: x - COL_GAP + LEFT, height: bottom + 60 };
 }
+
+/** The beats whose claims lean on a node, or on anything inside it: what a page may promise less of once it changes. */
+export function beatsLeaning(g: Graph, node: string): Beat[] {
+  return (g.stories ?? []).flatMap((st) => st.beats).filter((b) => b.backing.some((x) => x.node === node || (x.node ?? '').startsWith(`${node}.`)));
+}
+
+/** What a change does to the plot: the stories and beats it adds, alters, retires or expects something of. */
+export function changeOnPlot(g: Graph, change: string): { stories: string[]; beats: string[] } {
+  const stories: string[] = [];
+  const beats = new Set<string>();
+  for (const st of g.stories ?? []) {
+    const whole = st.change === change || st.retire === change;
+    if (whole || st.modify === change) stories.push(st.id);
+    for (const b of st.beats) if (whole || b.change === change || b.modify === change || b.retire === change) beats.add(b.ref);
+  }
+  for (const e of g.changes.find((c) => c.id === change)?.expects ?? []) beats.add(e.beat);
+  const known = new Set((g.stories ?? []).flatMap((st) => st.beats.map((b) => b.ref)));
+  return { stories, beats: [...beats].filter((b) => known.has(b)) };
+}
+

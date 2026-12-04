@@ -3,7 +3,7 @@
 // compiler put in graph.plot and decides nothing itself.
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Beat, Graph, Story } from '../../src/types.ts';
-import { buildPlotView, COL_W, notStanding, PAD, standing, STANDING, STORY_HEAD, type PlotLine, type PlotTile } from './plotView.ts';
+import { buildPlotView, changeOnPlot, COL_W, notStanding, PAD, standing, STANDING, STORY_HEAD, type PlotLine, type PlotTile } from './plotView.ts';
 
 interface Props {
   graph: Graph;
@@ -11,6 +11,11 @@ interface Props {
   openNode: (id: string) => void;
   /** Opens a change in the Work lens. */
   openChange: (id: string) => void;
+  /** A beat (story/beat) or a story to open on arrival, from another lens. */
+  pickOnOpen?: string | null;
+  /** A change picked in the Work lens: its stories and beats are lit. */
+  changeId?: string | null;
+  clearChange?: () => void;
 }
 
 interface Picture {
@@ -38,7 +43,7 @@ export function wrap(text: string, max: number, lines: number): string[] {
   return [...out.slice(0, lines - 1), clip(`${out[lines - 1]} ${out.slice(lines).join(' ')}`, max)].map((l) => clip(l, max));
 }
 
-export function PlotMap({ graph, openNode, openChange }: Props) {
+export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, clearChange }: Props) {
   const stories = graph.stories ?? [];
   // A small site opens whole; a large one starts as its stories, and Expand all shows every beat.
   const [open, setOpen] = useState<Set<string>>(() => new Set(stories.length <= 3 ? stories.map((s) => s.id) : []));
@@ -47,6 +52,22 @@ export function PlotMap({ graph, openNode, openChange }: Props) {
   const svgRef = useRef<SVGSVGElement>(null);
   const drag = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+
+  // What a picked change touches: lit while nothing else is selected, with its stories open.
+  const touched = useMemo(() => (changeId ? changeOnPlot(graph, changeId) : null), [graph, changeId]);
+  const touchedIds = useMemo(() => new Set(touched ? [...touched.beats, ...touched.stories.map((s) => `s:${s}`)] : []), [touched]);
+  useEffect(() => {
+    if (!touched) return;
+    setSel(null);
+    setOpen((prev) => new Set([...prev, ...touched.beats.map((b) => b.split('/')[0]!)]));
+  }, [touched]);
+  // Arriving from another lens with a beat or a story in hand.
+  useEffect(() => {
+    if (!pickOnOpen) return;
+    const [story, beat] = pickOnOpen.split('/');
+    if (beat) setOpen((prev) => new Set([...prev, story!]));
+    setSel(beat ? pickOnOpen : `s:${story}`);
+  }, [pickOnOpen]);
 
   const view = useMemo(() => buildPlotView(graph, open), [graph, open]);
   const byId = useMemo(() => new Map(view.tiles.map((t) => [t.id, t])), [view]);
@@ -99,13 +120,16 @@ export function PlotMap({ graph, openNode, openChange }: Props) {
       if (l.to === sel) lit.add(l.from);
     }
   }
+  // With a change picked and nothing selected, what the change touches stands out and the rest steps back.
+  const byChange = !sel && touchedIds.size > 0;
+  const dimmed = (id: string): boolean => (sel ? !lit.has(id) : byChange ? !touchedIds.has(id) : false);
   const allOpen = stories.length > 0 && stories.every((s) => open.has(s.id));
   const beats = stories.reduce((n, s) => n + s.beats.length, 0);
 
   const renderStory = (t: PlotTile) => {
     const st = t.story!;
     const bad = notStanding(st);
-    const cls = `plot-story${t.planned ? ' planned' : ''}${sel === t.id ? ' sel' : ''}${sel && !lit.has(t.id) && !(selected?.story?.id === st.id) ? ' dim' : ''}`;
+    const cls = `plot-story${t.planned ? ' planned' : ''}${sel === t.id ? ' sel' : ''}${byChange && touchedIds.has(t.id) ? ' by-change' : ''}${sel && !lit.has(t.id) && !(selected?.story?.id === st.id) ? ' dim' : ''}`;
     return (
       <g key={t.id} className={cls} transform={`translate(${t.x} ${t.y})`} onClick={(e) => { e.stopPropagation(); setSel(t.id); }} onDoubleClick={(e) => { e.stopPropagation(); toggle(st.id); }}>
         <rect className="plot-col" width={t.w} height={t.h} rx={14} />
@@ -135,7 +159,7 @@ export function PlotMap({ graph, openNode, openChange }: Props) {
   const renderBeat = (t: PlotTile) => {
     const b = t.beat!;
     const s = standing(b);
-    const cls = `plot-beat ${s}${t.planned ? ' planned' : ''}${t.touched ? ' touched' : ''}${sel === t.id ? ' sel' : ''}${sel && !lit.has(t.id) ? ' dim' : ''}`;
+    const cls = `plot-beat ${s}${t.planned ? ' planned' : ''}${t.touched ? ' touched' : ''}${sel === t.id ? ' sel' : ''}${byChange && touchedIds.has(t.id) ? ' by-change' : ''}${dimmed(t.id) ? ' dim' : ''}`;
     return (
       <g key={t.id} className={cls} transform={`translate(${t.x} ${t.y})`} onClick={(e) => { e.stopPropagation(); setSel(t.id); }}>
         <title>{`${b.ref}: ${STANDING[s].word}`}</title>
@@ -210,6 +234,13 @@ export function PlotMap({ graph, openNode, openChange }: Props) {
             {view.tiles.filter((t) => t.kind === 'goal').map(renderGoal)}
           </g>
         </svg>
+        {changeId && touched && (
+          <div className="plot-change">
+            <span>{graph.changes.find((c) => c.id === changeId)?.title ?? changeId}: {touched.beats.length} beat{touched.beats.length === 1 ? '' : 's'}{touched.stories.length ? `, ${touched.stories.length} ${touched.stories.length === 1 ? 'story' : 'stories'}` : ''}</span>
+            <button className="chip" onClick={() => openChange(changeId)}>Open the change</button>
+            <button className="chip" onClick={clearChange} aria-label="Stop showing this change">✕</button>
+          </div>
+        )}
         <div className="hint">Scroll or drag to pan · Ctrl/⌘ + scroll to zoom · double-click a story to open it</div>
         <div className="zoomctl">
           <button onClick={() => zoomBy(1.25)} aria-label="Zoom in">+</button>

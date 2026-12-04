@@ -550,3 +550,6 @@ a.live-follow:hover { border-color: var(--accent); color: var(--accent); }
 .plot-picture { display: block; max-width: 100%; border: 1px solid var(--line); border-radius: 8px; margin: 0 0 8px; }
 .linkish { border: 0; background: none; padding: 0; color: var(--accent); cursor: pointer; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .linkish:hover { text-decoration: underline; }
+.plot-beat.by-change .plot-tile, .plot-story.by-change .plot-col { stroke: var(--accent); stroke-width: 2.6; }
+.plot-change { position: absolute; right: 14px; top: 12px; display: flex; gap: 8px; align-items: center; font-size: 12.5px; background: color-mix(in srgb, var(--panel) 92%, transparent); border: 1px solid var(--accent); border-radius: 10px; padding: 5px 8px 5px 12px; }
+

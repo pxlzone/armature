@@ -65,7 +65,8 @@ One more lens in the viewer, shown only when the model has stories. It does not 
 - **Expand all** shows every beat of every story: the whole plot.
 - **Picking a beat** opens, in the panel: the question, the claim, the proof, the state of the claim with each thing that backs it and that thing's status, where it leads and what leads to it, the changes that touch it with what each expects, the files that draw the beat, and its pictures. Picking a backing that is a node, or belongs to one, switches to the Structure lens with that node selected.
 - **Picking a story** opens its headline, audience, how a reader gets there, its goal, its beats and its findings. Picking a goal lists the stories that end in it.
-- **A change shows on the plot**: a beat or a story an open change adds is dashed, one it alters or retires has a heavier border, and the panel names the change and opens it in the Work lens.
+- **A change shows on the plot**: a beat or a story an open change adds is dashed, one it alters or retires has a heavier border, and the panel names the change and opens it in the Work lens. From the Work lens, a picked change lists the stories and beats it touches, and lights them on the plot.
+- **A node shows its pages**: on the architecture map, a node's panel lists the beats whose claims lean on it, each opening in the plot.
 
 ### Pictures of a beat
 
@@ -102,7 +103,4 @@ How a page performs is not part of the model, as the rules for stories already s
 - **The breaks are said only once a model uses `entry` or `leads`.** A model with stories written before the plot gets no new warning.
 - **The static export has no pictures.** It has no server to ask; the map itself is whole.
 
-## Open questions
-
-- A beat's panel in the Structure lens does not yet list the beats that lean on a node; `armature impact` does.
-- The Work lens still lights up only the architecture when a change is picked.
+- **The two maps point at each other.** A node's panel lists the beats that lean on it, and each opens in the plot. A change picked in the Work lens lists what it does to the plot, and "Show on the plot" lights those beats there with their stories open.

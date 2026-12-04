@@ -7,7 +7,7 @@ import { compile } from '../src/compile.js';
 import { buildPlot } from '../src/plot.js';
 import { beatPictures, readPicture } from '../src/server.js';
 import type { Beat, Graph, Story } from '../src/types.js';
-import { bestPerRow, buildPlotView, notStanding, standing, STANDING } from '../viewer/src/plotView.js';
+import { beatsLeaning, bestPerRow, buildPlotView, changeOnPlot, notStanding, standing, STANDING } from '../viewer/src/plotView.js';
 
 const beat = (story: string, id: string, extra: Partial<Beat> = {}): Beat => ({ id, ref: `${story}/${id}`, story, renders: [], files: [], backs: [], backing: [], leads: [], why: [], ...extra });
 const story = (id: string, beats: Array<[string, Partial<Beat>?]>, extra: Partial<Story> = {}): Story => ({
@@ -155,6 +155,50 @@ describe('the Plot lens', () => {
     expect(html).toContain('flow refund is planned');
     // A flow has no place on the map to open, so it is text.
     expect(html).not.toMatch(/<button[^>]*>refund<\/button>/);
+  });
+});
+
+describe('the two maps point at each other', () => {
+  const backing = (id: string, node?: string) => ({ text: id, type: node ? ('interface' as const) : ('flow' as const), id, ...(node ? { node } : {}), state: 'backed' as const, why: [] });
+  const stories: Story[] = [
+    story('pricing', [
+      ['price', { claim: 'One price.', state: 'backed', backing: [backing('billing.worker#charge', 'billing.worker')] }],
+      ['refund', { claim: 'A refund.', state: 'unbacked', backing: [backing('refund'), backing('api#refund', 'api')], change: 'refunds' }],
+      ['signup'],
+    ]),
+    story('home', [['hero', { claim: 'All a shop needs.', state: 'backed', backing: [backing('api', 'api')], modify: 'refunds' }], ['old', { retire: 'refunds' }]]),
+    story('new', [['a'], ['b']], { change: 'refunds' }),
+  ];
+  const g = { ...graphOf(stories), changes: [{ id: 'refunds', state: 'approved', title: 'Refunds', expects: [{ beat: 'pricing/signup', text: 'More sign up.' }, { beat: 'gone/beat', text: 'x' }] }, { id: 'other', state: 'proposed', title: 'Other' }] } as unknown as Graph;
+
+  it('lists the beats that lean on a node or on anything inside it [req viewer.app:nodes-list-their-beats]', async () => {
+    expect(beatsLeaning(g, 'api').map((b) => b.ref)).toEqual(['pricing/refund', 'home/hero']);
+    expect(beatsLeaning(g, 'billing').map((b) => b.ref)).toEqual(['pricing/price']);
+    expect(beatsLeaning(g, 'bill')).toEqual([]);
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { createElement } = await import('react');
+    const { LeaningBeats } = await import('../viewer/src/Panel.js');
+    const html = renderToStaticMarkup(createElement(LeaningBeats, { graph: g, node: 'api', openBeat: () => {} }));
+    expect(html).toContain('Pages that lean on it (2)');
+    expect(html).toMatch(/<button[^>]*title="Open in the plot"[^>]*>pricing\/refund<\/button>/);
+    expect(html).toContain('✕ unbacked');
+    expect(html).toContain('All a shop needs.');
+    expect(renderToStaticMarkup(createElement(LeaningBeats, { graph: g, node: 'web', openBeat: () => {} }))).toBe('');
+  });
+
+  it('says what a change does to the plot, and how to see it there [req viewer.app:a-change-shows-on-the-plot]', async () => {
+    // Added, altered, retired and expected-of; a story the change adds brings its beats; a beat that is gone is left out.
+    expect(changeOnPlot(g, 'refunds')).toEqual({ stories: ['new'], beats: ['pricing/refund', 'home/hero', 'home/old', 'new/a', 'new/b', 'pricing/signup'] });
+    expect(changeOnPlot(g, 'other')).toEqual({ stories: [], beats: [] });
+    const { renderToStaticMarkup } = await import('react-dom/server');
+    const { createElement } = await import('react');
+    const { ChangeOnPlot } = await import('../viewer/src/Panel.js');
+    const html = renderToStaticMarkup(createElement(ChangeOnPlot, { graph: g, change: 'refunds', show: () => {}, openBeat: () => {} }));
+    expect(html).toContain('On the plot (6 beats)');
+    expect(html).toContain('Show on the plot');
+    expect(html).toMatch(/<button[^>]*>home\/old<\/button>/);
+    expect(renderToStaticMarkup(createElement(ChangeOnPlot, { graph: g, change: 'other', show: () => {}, openBeat: () => {} }))).toBe('');
+    expect(renderToStaticMarkup(createElement(ChangeOnPlot, { graph: g, change: null, show: () => {}, openBeat: () => {} }))).toBe('');
   });
 });
 

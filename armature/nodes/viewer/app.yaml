@@ -45,4 +45,10 @@ requirements:
   - id: plot-is-optional
     change: plot
     text: With no stories in the model there is no Plot lens, and nothing else in the viewer changes.
+  - id: nodes-list-their-beats
+    change: plot
+    text: A node's panel on the architecture map lists the beats whose claims lean on it or on anything inside it, each with how its claim stands, and picking one opens that beat in the plot.
+  - id: a-change-shows-on-the-plot
+    change: plot
+    text: A change picked in the Work lens lists the stories and beats it adds, alters, retires or expects something of, and shows them lit on the plot with their stories open.
 
