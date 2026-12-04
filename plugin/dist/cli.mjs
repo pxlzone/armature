@@ -23504,7 +23504,7 @@ function collectStories(ctx) {
 				backs: toArr$1(raw.backs).map(String),
 				backing: [],
 				next: str(raw.next),
-				leads: toArr$1(raw.leads).map(String),
+				leads: [...new Set(toArr$1(raw.leads).map(String))],
 				change: str(raw.change),
 				modify: str(raw.modify),
 				retire: str(raw.retire),

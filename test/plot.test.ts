@@ -132,6 +132,12 @@ describe('the Plot lens', () => {
     const { lensesFor } = await import('../viewer/src/App.js');
     expect(lensesFor(graphOf([])).map(([id]) => id)).not.toContain('plot');
     expect(lensesFor(graphOf(SHOP)).map(([id]) => id).slice(0, 2)).toEqual(['structure', 'plot']);
+    // A link to the plot of a model with no stories opens the structure, never an empty map.
+    const { lensFor } = await import('../viewer/src/App.js');
+    expect(lensFor('plot', graphOf([]))).toBe('structure');
+    expect(lensFor('plot', graphOf(SHOP))).toBe('plot');
+    expect(lensFor('work', graphOf([]))).toBe('work');
+    expect(lensFor('plot', null)).toBe('plot');
   });
 
   it('lists what backs a claim with the status of each, as a way to the architecture map [req viewer.app:plot-opens-backing]', async () => {

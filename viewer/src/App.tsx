@@ -22,6 +22,10 @@ const LENSES: Array<[Lens, string]> = [
 export function lensesFor(graph: Pick<Graph, 'stories'>): Array<[Lens, string]> {
   return LENSES.filter(([id]) => id !== 'plot' || (graph.stories?.length ?? 0) > 0);
 }
+/** The lens to show: one the model does not have (a link to the plot of a model with no stories) falls back to the structure. */
+export function lensFor(lens: Lens, graph: Pick<Graph, 'stories'> | null): Lens {
+  return !graph || lensesFor(graph).some(([id]) => id === lens) ? lens : 'structure';
+}
 const MIN_ZOOM = 0.1;
 const MAX_ZOOM = 4;
 const DIM = 0.15;
@@ -100,7 +104,12 @@ export function App() {
     // "?view=session" is the view for a narrow pane beside an agent: the map follows it, with its steps underneath.
     return { lens: LENSES.some(([id]) => id === l) ? (l as Lens) : null, change: q.get('change'), session: q.get('view') === 'session', pick: q.get('session') };
   }, []);
-  const [lens, setLens] = useState<Lens>(linked.lens ?? (linked.change ? 'work' : 'structure'));
+  const [askedLens, setLens] = useState<Lens>(linked.lens ?? (linked.change ? 'work' : 'structure'));
+  // Never a lens the model does not have: a model with no stories has no plot to show, on arrival or after a reload.
+  const lens = lensFor(askedLens, graph);
+  useEffect(() => {
+    if (lens !== askedLens) setLens(lens);
+  }, [lens, askedLens]);
   /** What the Plot lens was asked to show from another lens: a beat or a story, or a change. */
   const [plotPick, setPlotPick] = useState<string | null>(null);
   const [plotChange, setPlotChange] = useState<string | null>(null);

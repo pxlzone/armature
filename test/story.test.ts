@@ -290,6 +290,11 @@ describe('stories', () => {
     expect(errors(g)).toEqual([]);
     expect(g.stories.find((s) => s.id === 'home')!.beats[1]!.leads).toEqual(['pricing', 'pricing/refund']);
     expect(g.stories.find((s) => s.id === 'home')!.entry).toBe(true);
+    // A way written twice is one way.
+    write('armature/stories/home.yaml', HOME.replace('[pricing, pricing/refund]', '[pricing, pricing/refund, pricing]'));
+    const twice = compile(root);
+    expect(twice.stories.find((s) => s.id === 'home')!.beats[1]!.leads).toEqual(['pricing', 'pricing/refund']);
+    expect(twice.plot.ways.filter((w) => w.from === 'home/plans' && w.to === 'pricing')).toHaveLength(1);
     write('armature/stories/home.yaml', HOME.replace('[pricing, pricing/refund]', '[nowhere, pricing/gone, home/hero, home]'));
     const bad = errors(compile(root)).join('\n');
     expect(bad).toContain('leads to "nowhere", which is not a story or a beat');

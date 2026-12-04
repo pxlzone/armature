@@ -123,7 +123,7 @@ export function collectStories(ctx: StoryContext): { stories: Story[]; problems:
       const beat: Beat = {
         id: raw.id, ref, story: id, renders: toArr<string>(raw.renders).map(String), files: [],
         asks: str(raw.asks), claim: str(raw.claim), proof: str(raw.proof), backs: toArr<string>(raw.backs).map(String), backing: [],
-        next: str(raw.next), leads: toArr<string>(raw.leads).map(String), change: str(raw.change), modify: str(raw.modify), retire: str(raw.retire), why: [],
+        next: str(raw.next), leads: [...new Set(toArr<string>(raw.leads).map(String))], change: str(raw.change), modify: str(raw.modify), retire: str(raw.retire), why: [],
       };
       checkChange(beat.change, ref, file);
       checkChange(beat.modify, ref, file);
