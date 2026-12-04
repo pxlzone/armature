@@ -1,5 +1,5 @@
 title: Stories, the script of a page, as part of the model
-state: approved
+state: done
 order: 1
 why: >-
   A project's pages make claims about the system: what it does, for whom, how fast. Today those claims live only in page code and copy. Nothing ties a claim to the parts that make it true, and nothing says when a page promises what is still planned. A story holds a page as ordered beats, each with the question it answers, the claim it makes and the model elements that back the claim. It is the first kind of element that is not architecture, and it is optional. A model without stories reads exactly as it does today.
