@@ -237,12 +237,14 @@ A story puts a page into the model: what it claims about the system, beat by bea
 title: Pricing page
 headline: A buyer learns the price, then that a refund is one click.
 goal: api#checkout                  # optional: the action the story leads to
+entry: true                         # optional: readers arrive here from outside
 beats:
   - id: price
     renders: web/app/pricing/plans.tsx   # files or globs; owned by a node like any file
     asks: What does it cost me?
     claim: One price per seat, charged monthly.
     backs: [billing.worker#charge]  # nodes, node#interface, node~link, node:requirement, flows
+    leads: [plans, plans/compare]   # optional: stories, or story/beat, this beat sends a reader to
   - id: refund
     renders: web/app/pricing/refund.tsx
     claim: A refund from the admin page, the same day.
@@ -254,6 +256,7 @@ beats:
 - `unbacked-claim` says a claim names something planned, building, stale, failing, retiring or not seen in the code. It is held back only while the beat's own open change plans or builds that backing. `bare-claim` is a claim with no `backs`. Both are incomplete warnings: they never fail a build. A `backs`, `goal` or `next` that names nothing, a shape or change in `backs`, two beats with one id, and a `renders` that matches no file are errors.
 - A beat tagged with a change is approved with its claim and what backs it. Rewording the claim afterwards is `scope-changed`. A change can say what it expects of a beat: `expects: [{ beat: pricing/refund, text: ... }]`.
 - Before you change a flow, interface or node, `armature impact` lists the beats that lean on it.
+- The stories together are the plot: the site's whole story, which the viewer draws in its Plot lens. `leads` on a beat says where it sends a reader on another page (a story, or `story/beat`); `next` is a jump inside the same story; `entry: true` marks a story readers arrive at from outside. Write `leads` from what the page offers, never from a guess at its links. Once a model uses either word, `unreached-story` and `dead-end-story` say where the plot breaks.
 
 ## Documents
 

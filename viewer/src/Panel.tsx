@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { beatsLeaning, changeOnPlot, standing, STANDING } from './plotView.ts';
 import type { ActivityItem, Change, Coverage, Edge, GNode, Graph, Interface, Problem, Requirement, Shape } from '../../src/types.ts';
 import { GROUP_TITLE, WARNING_INFO, awaitingApproval } from '../../src/types.ts';
 import { ReviewPanel, WAIT_LABEL, type ApproveFn } from './Review.tsx';
@@ -36,6 +37,10 @@ interface Props {
   isInside: (id: string, anc: string) => boolean;
   docPath: string | null;
   openDoc: (p: string) => void;
+  /** Opens a beat (story/beat) in the Plot lens. */
+  openBeat: (ref: string) => void;
+  /** Shows a change's stories and beats in the Plot lens. */
+  showOnPlot: (change: string) => void;
 }
 
 function Pill({ kind, children }: { kind: string; children?: React.ReactNode }) {
@@ -363,6 +368,7 @@ export function Panel(p: Props) {
         <p className="muted small">A change groups planned elements. Pick one to light it up. A person approves a change before an agent implements it, in the To approve tab.</p>
         {graph.changes.length === 0 && <p>No changes yet. Add one under {graph.system.dir}/changes/.</p>}
         {graph.changes.map((c) => <ChangeRow key={c.id} c={c} on={c.id === p.changeId} onClick={() => p.setChange(c.id === p.changeId ? null : c.id)} onRead={c.doc && graph.docs.some((d) => d.path === c.doc) ? () => p.openDoc(c.doc as string) : undefined} />)}
+        <ChangeOnPlot graph={graph} change={p.changeId} show={p.showOnPlot} openBeat={p.openBeat} />
         <h3>Open pull requests</h3>
         {!graph.system.hasRemote ? <p className="small muted">This repo has no git remote, so there are no pull requests to show.</p> : prs.size === 0 ? <p className="small muted">None found touching modelled code. Start the viewer with <span className="mono">--github</span> to load them.</p> : (
           <ul className="list">
@@ -562,6 +568,45 @@ function CodeDepOne({ d, goTo }: { d: Graph['codeDeps'][number]; goTo?: (id: str
   );
 }
 
+/** The beats whose claims lean on a node: the pages that may promise less once it changes. Each opens in the plot. */
+export function LeaningBeats({ graph, node, openBeat }: { graph: Graph; node: string; openBeat: (ref: string) => void }) {
+  const beats = beatsLeaning(graph, node);
+  if (!beats.length) return null;
+  return (
+    <>
+      <h3>Pages that lean on it ({beats.length})</h3>
+      <ul className="list">
+        {beats.map((b) => {
+          const s = standing(b);
+          return (
+            <li key={b.ref}>
+              <button className="linkish" onClick={() => openBeat(b.ref)} title="Open in the plot">{b.ref}</button>{' '}
+              <span className={`pill plot-pill ${s}`}>{STANDING[s].mark} {STANDING[s].word}</span>
+              {b.claim && <div className="small muted">{b.claim}</div>}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
+/** What the picked change does to the plot, with the way to see it there. */
+export function ChangeOnPlot({ graph, change, show, openBeat }: { graph: Graph; change: string | null; show: (change: string) => void; openBeat: (ref: string) => void }) {
+  if (!change) return null;
+  const { stories, beats } = changeOnPlot(graph, change);
+  if (!stories.length && !beats.length) return null;
+  return (
+    <>
+      <h3>On the plot ({beats.length} beat{beats.length === 1 ? '' : 's'})</h3>
+      <p><button className="chip" onClick={() => show(change)}>Show on the plot</button></p>
+      <ul className="list">
+        {beats.map((b) => <li key={b}><button className="linkish" onClick={() => openBeat(b)} title="Open in the plot">{b}</button></li>)}
+      </ul>
+    </>
+  );
+}
+
 function ChangeRow({ c, on, onClick, onRead }: { c: Change; on: boolean; onClick: () => void; onRead?: () => void }) {
   const pr = c.progress;
   const total = pr.total + pr.reqTotal;
@@ -704,6 +749,7 @@ function NodePanel(p: Props & { n: GNode; shapes: Map<string, Shape> }) {
           <ul className="list">{n.requirements.map((q) => <ReqItem key={q.ref} q={q} />)}</ul>
         </>
       )}
+      <LeaningBeats graph={graph} node={n.id} openBeat={p.openBeat} />
       {n.rules.length > 0 && (
         <>
           <h3>Rules</h3>

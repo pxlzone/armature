@@ -15528,6 +15528,14 @@ var WARNING_INFO = {
 		group: "incomplete",
 		what: "A beat of a story claims something the system does not stand behind yet: what it names is planned, being built, stale, failing, being retired, or not seen in the code."
 	},
+	"unreached-story": {
+		group: "incomplete",
+		what: "No beat leads to a story, and it is not marked as an entry, so the plot has no way into it."
+	},
+	"dead-end-story": {
+		group: "incomplete",
+		what: "A story has no goal and its last beat leads nowhere, so the plot stops there."
+	},
 	"bare-claim": {
 		group: "incomplete",
 		what: "A beat of a story makes a claim and names nothing in \"backs:\", so nothing can say whether the system stands behind it."
@@ -23291,6 +23299,89 @@ function shapeRef(ix, text) {
 		also: []
 	} : null;
 }
+// src/plot.ts
+/** The story a "leads" entry lands in: `story` or `story/beat`. */
+var storyOf = (target) => target.split("/")[0];
+function buildPlot(stories, resolveGoal = (t) => t) {
+	const problems = [];
+	const ways = [];
+	if (!stories.length) return {
+		plot: {
+			stories: [],
+			ways
+		},
+		problems
+	};
+	const reached = /* @__PURE__ */ new Set();
+	for (const st of stories) {
+		st.beats.forEach((b, i) => {
+			if (b.next) ways.push({
+				from: b.ref,
+				to: `${st.id}/${b.next}`,
+				kind: "next"
+			});
+			else if (i < st.beats.length - 1) ways.push({
+				from: b.ref,
+				to: st.beats[i + 1].ref,
+				kind: "follows"
+			});
+			for (const target of b.leads ?? []) {
+				ways.push({
+					from: b.ref,
+					to: target,
+					kind: "leads"
+				});
+				reached.add(storyOf(target));
+			}
+		});
+		const last = st.beats[st.beats.length - 1];
+		if (last && st.goal) ways.push({
+			from: last.ref,
+			to: resolveGoal(st.goal) ?? st.goal,
+			kind: "goal"
+		});
+	}
+	const byId = new Map(stories.map((st) => [st.id, st]));
+	const order = [];
+	const placed = /* @__PURE__ */ new Set();
+	const queue = stories.filter((st) => st.entry).map((st) => st.id);
+	const place = (start) => {
+		const q = [...start];
+		while (q.length) {
+			const id = q.shift();
+			if (placed.has(id) || !byId.has(id)) continue;
+			placed.add(id);
+			order.push(id);
+			for (const b of byId.get(id).beats) for (const t of b.leads ?? []) q.push(storyOf(t));
+		}
+	};
+	place(queue);
+	for (const st of stories) place([st.id]);
+	if (stories.some((st) => st.entry || st.beats.some((b) => (b.leads ?? []).length > 0))) {
+		const warn = (code, message, st) => {
+			problems.push({
+				level: "warning",
+				code,
+				message,
+				ref: st.id,
+				file: st.file,
+				group: warningGroup(code)
+			});
+		};
+		for (const st of stories) {
+			if (!st.entry && !reached.has(st.id)) warn("unreached-story", `No beat leads to story "${st.id}", and it is not marked as an entry. Add it to the "leads:" of the beat that sends a reader there, or write "entry: true" if readers arrive from outside.`, st);
+			const last = st.beats[st.beats.length - 1];
+			if (!st.goal && last && !(last.leads ?? []).length) warn("dead-end-story", `Story "${st.id}" ends with no way on: it has no "goal:", and its last beat "${last.ref}" leads nowhere.`, st);
+		}
+	}
+	return {
+		plot: {
+			stories: order,
+			ways
+		},
+		problems
+	};
+}
 // src/story.ts
 /** What a claim can stand on. A shape or a change is not something a page can promise. */
 var BACKABLE = [
@@ -23371,6 +23462,8 @@ function collectStories(ctx) {
 		});
 	}
 	ctx.known(read.map((x) => x.id), read.flatMap((x) => toArr$1(x.data.beats).filter((b) => b && typeof b === "object" && typeof b.id === "string").map((b) => `${x.id}/${b.id}`)));
+	const knownStories = new Set(read.map((x) => x.id));
+	const knownBeats = new Set(read.flatMap((x) => toArr$1(x.data.beats).filter((b) => b && typeof b === "object" && typeof b.id === "string").map((b) => `${x.id}/${b.id}`)));
 	for (const { id, file, data } of read) {
 		if (data.id && data.id !== id) err("id", `id "${data.id}" does not match file name "${id}".`, id, file);
 		const story = {
@@ -23379,6 +23472,7 @@ function collectStories(ctx) {
 			headline: str(data.headline) ?? "",
 			audience: str(data.audience),
 			goal: str(data.goal),
+			...data.entry === true ? { entry: true } : {},
 			beats: [],
 			change: str(data.change),
 			modify: str(data.modify),
@@ -23410,6 +23504,7 @@ function collectStories(ctx) {
 				backs: toArr$1(raw.backs).map(String),
 				backing: [],
 				next: str(raw.next),
+				leads: [...new Set(toArr$1(raw.leads).map(String))],
 				change: str(raw.change),
 				modify: str(raw.modify),
 				retire: str(raw.retire),
@@ -23449,7 +23544,11 @@ function collectStories(ctx) {
 			}
 			story.beats.push(beat);
 		}
-		for (const b of story.beats) if (b.next && !seen.has(b.next)) err("reference", `Beat "${b.ref}" leads to "${b.next}", which is not a beat of story "${id}".`, b.ref, file);
+		for (const b of story.beats) {
+			if (b.next && !seen.has(b.next)) err("reference", `Beat "${b.ref}" leads to "${b.next}", which is not a beat of story "${id}".`, b.ref, file);
+			for (const t of b.leads) if (t === id || t.startsWith(`${id}/`)) err("reference", `Beat "${b.ref}" leads to "${t}", which is its own story. Use "next:" for a jump inside a story.`, b.ref, file);
+			else if (!knownStories.has(t) && !knownBeats.has(t)) err("reference", `Beat "${b.ref}" leads to "${t}", which is not a story or a beat. Write it as story or story/beat.`, b.ref, file);
+		}
 		for (const b of story.beats) {
 			if (!b.claim) continue;
 			if (!b.backs.length) {
@@ -23871,6 +23970,8 @@ function compile$1(root, opts = {}) {
 	const docsHome = cleanDocsSetting(sys.docs) ?? `${mdir}/docs`;
 	if (sys.docs !== void 0 && !cleanDocsSetting(sys.docs)) err("schema", `docs: "${sys.docs}" is not a folder inside the repo.`, void 0, `${mdir}/system.yaml`);
 	else if (sys.docs !== void 0 && !fs.existsSync(path.join(root, docsHome))) warn("reference", `docs: "${docsHome}" in system.yaml names a folder that does not exist.`, void 0, `${mdir}/system.yaml`);
+	const picturesHome = sys.stories?.pictures === void 0 ? void 0 : cleanDocsSetting(sys.stories.pictures) ?? void 0;
+	if (sys.stories?.pictures !== void 0 && !picturesHome) err("schema", `stories.pictures: "${sys.stories.pictures}" is not a folder inside the repo.`, void 0, `${mdir}/system.yaml`);
 	let style;
 	if (sys.style && typeof sys.style === "object") {
 		for (const part of [
@@ -25484,6 +25585,8 @@ function compile$1(root, opts = {}) {
 		else warn(p.code, p.message, p.ref, p.file, p.items);
 		return found;
 	}
+	const { plot, problems: plotProblems } = buildPlot(stories, (text) => resolveRef(refIx, text)?.id ?? null);
+	for (const p of plotProblems) warn(p.code, p.message, p.ref, p.file);
 	const COVERABLE = [
 		"interface",
 		"link",
@@ -25745,6 +25848,7 @@ function compile$1(root, opts = {}) {
 			name: sys.name ?? path.basename(root),
 			dir: mdir,
 			docs: docsHome,
+			...picturesHome ? { pictures: picturesHome } : {},
 			headline: sys.headline ?? "",
 			description: sys.description,
 			budget,
@@ -25774,6 +25878,7 @@ function compile$1(root, opts = {}) {
 		shapes: [...shapes.values()].sort((a, b) => a.id.localeCompare(b.id)),
 		flows,
 		stories,
+		plot,
 		changes: [...changes.values()].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
 		problems,
 		unowned: unowned.slice(0, 300),
@@ -26304,7 +26409,8 @@ function beatBlock(b, full) {
 		for (const x of b.backing) out.push(`${pad}  ${backingLine(x)}`);
 	} else if (b.claim) out.push(`${pad}backed by: nothing named, so the claim is unchecked`);
 	if (b.renders.length) out.push(`${pad}renders: ${b.renders.join(", ")}${b.files.length && b.files.join(", ") !== b.renders.join(", ") ? ` (${b.files.length} file${b.files.length === 1 ? "" : "s"})` : ""}`);
-	if (b.next) out.push(`${pad}leads to: ${b.story}/${b.next}`);
+	if (b.next) out.push(`${pad}next: ${b.story}/${b.next}`);
+	if (b.leads?.length) out.push(`${pad}leads to: ${b.leads.join(", ")}`);
 	if (b.change) out.push(`${pad}change: ${b.change}`);
 	if (b.modify) out.push(`${pad}being altered by change: ${b.modify}`);
 	if (b.retire) out.push(`${pad}being retired by change: ${b.retire}`);
@@ -26314,6 +26420,7 @@ function showStory(st) {
 	const out = [`story ${st.id}: ${st.title}${storyCounts(st)}`];
 	if (st.headline) out.push(`  headline: ${st.headline}`);
 	if (st.audience) out.push(`  audience: ${st.audience}`);
+	if (st.entry) out.push("  entry: readers arrive here from outside");
 	if (st.goal) out.push(`  goal: ${st.goal}`);
 	if (st.change) out.push(`  change: ${st.change}`);
 	if (st.modify) out.push(`  being altered by change: ${st.modify}`);
@@ -26342,7 +26449,8 @@ function storiesText(g) {
 }
 /**
 * What "armature stories --json" prints: the manifest a page's build reads. Every story, its beats in
-* order and the files each renders, and the commit. Nothing else from the model.
+* order with the files each renders and where it leads, whether a story is an entry, and the commit.
+* Nothing else from the model.
 */
 function storiesJson(g) {
 	const manifest = {
@@ -26351,10 +26459,12 @@ function storiesJson(g) {
 			id: st.id,
 			title: st.title,
 			file: st.file,
+			entry: st.entry === true,
 			beats: st.beats.map((b) => ({
 				id: b.id,
 				ref: b.ref,
-				files: b.files
+				files: b.files,
+				leads: b.leads ?? []
 			}))
 		}))
 	};
@@ -27205,6 +27315,7 @@ function declared(g) {
 			headline: st.headline,
 			audience: st.audience ?? "",
 			goal: st.goal ?? "",
+			entry: st.entry ? "yes" : "",
 			beats: st.beats.map((b) => b.id).join(", "),
 			...tags(st)
 		}));
@@ -27215,6 +27326,7 @@ function declared(g) {
 			proof: b.proof ?? "",
 			renders: join(b.renders),
 			next: b.next ?? "",
+			leads: join(b.leads ?? []),
 			...tags(b)
 		}));
 	}
@@ -28213,6 +28325,69 @@ function forReview(graph, root) {
 * Approves a change for the person looking at the viewer. Refused unless the request comes from the
 * page this server gave out: its own host and origin, and the token only that page holds.
 */
+var PICTURE_TYPES = {
+	jpg: "image/jpeg",
+	jpeg: "image/jpeg",
+	png: "image/png",
+	webp: "image/webp"
+};
+var PICTURE_ID = /^[a-z0-9][a-z0-9_-]*$/;
+/** A picture's file name for a beat: <beat>-<width>[-<n>].<image type>. Null when the name is anything else. */
+function pictureParts(beat, name) {
+	if (!name.startsWith(`${beat}-`)) return null;
+	const m = /^(\d{2,5})(?:-(\d{1,3}))?\.(jpe?g|png|webp)$/i.exec(name.slice(beat.length + 1));
+	if (!m) return null;
+	return {
+		width: Number(m[1]),
+		n: Number(m[2] ?? 1),
+		type: PICTURE_TYPES[m[3].toLowerCase()]
+	};
+}
+/** The story's folder inside the pictures folder, or null when it is not a real folder inside it. */
+function pictureDir(root, folder, story) {
+	if (!folder || !PICTURE_ID.test(story)) return null;
+	try {
+		const base = fs.realpathSync(path.join(root, folder));
+		const dir = fs.realpathSync(path.join(base, story));
+		return dir.startsWith(base + path.sep) && fs.statSync(dir).isDirectory() ? dir : null;
+	} catch {
+		return null;
+	}
+}
+/**
+* The pictures of one beat in the folder the model names (`stories.pictures:`), widest last. Armature
+* never makes them; whatever wrote the folder named them <story>/<beat>-<width>[-<n>].jpg|png|webp.
+*/
+function beatPictures(root, folder, story, beat) {
+	const dir = PICTURE_ID.test(beat) ? pictureDir(root, folder, story) : null;
+	if (!dir) return [];
+	const out = [];
+	for (const name of fs.readdirSync(dir)) {
+		const p = pictureParts(beat, name);
+		if (p) out.push({
+			name,
+			width: p.width,
+			n: p.n
+		});
+	}
+	return out.sort((a, b) => a.width - b.width || a.n - b.n);
+}
+/** One picture of a beat. Only from the pictures folder, only an image type, and never through a link that leaves it. */
+function readPicture(root, folder, story, beat, name) {
+	const dir = PICTURE_ID.test(beat) ? pictureDir(root, folder, story) : null;
+	const parts = pictureParts(beat, name);
+	if (!dir || !parts || name.includes("/") || name.includes("\\")) return null;
+	try {
+		const file = fs.realpathSync(path.join(dir, name));
+		if (path.dirname(file) !== dir) return null;
+		return {
+			type: parts.type,
+			body: fs.readFileSync(file)
+		};
+	} catch {
+		return null;
+	}
+}
 function approveFromPage(root, token, req, body) {
 	const host = req.headers.host ?? "";
 	const origin = req.headers.origin;
@@ -28378,6 +28553,35 @@ function serve(root, port, github, opts = {}) {
 					message: out.message
 				}));
 			});
+			return;
+		}
+		if (url === "/picture") {
+			const q = new URL(req.url ?? "/", "http://x").searchParams;
+			const story = q.get("story") ?? "";
+			const beat = q.get("beat") ?? "";
+			let folder;
+			try {
+				owners ??= compile$1(root);
+				folder = owners.system.pictures;
+			} catch {
+				folder = void 0;
+			}
+			const name = q.get("name");
+			if (name === null) {
+				res.writeHead(200, {
+					"content-type": "application/json",
+					"cache-control": "no-store"
+				});
+				res.end(JSON.stringify(beatPictures(root, folder, story, beat)));
+				return;
+			}
+			const picture = readPicture(root, folder, story, beat, name);
+			res.writeHead(picture ? 200 : 404, {
+				"content-type": picture?.type ?? "text/plain; charset=utf-8",
+				"cache-control": "no-store",
+				"x-content-type-options": "nosniff"
+			});
+			res.end(picture?.body ?? "Not found");
 			return;
 		}
 		if (url === "/doc") {

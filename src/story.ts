@@ -97,10 +97,13 @@ export function collectStories(ctx: StoryContext): { stories: Story[]; problems:
     read.map((x) => x.id),
     read.flatMap((x) => toArr<any>(x.data.beats).filter((b) => b && typeof b === 'object' && typeof b.id === 'string').map((b) => `${x.id}/${b.id}`)),
   );
+  const knownStories = new Set(read.map((x) => x.id));
+  const knownBeats = new Set(read.flatMap((x) => toArr<any>(x.data.beats).filter((b) => b && typeof b === 'object' && typeof b.id === 'string').map((b) => `${x.id}/${b.id}`)));
   for (const { id, file, data } of read) {
     if (data.id && data.id !== id) err('id', `id "${data.id}" does not match file name "${id}".`, id, file);
     const story: Story = {
       id, title: str(data.title) ?? id.replace(/[-_]/g, ' '), headline: str(data.headline) ?? '', audience: str(data.audience), goal: str(data.goal),
+      ...(data.entry === true ? { entry: true } : {}),
       beats: [], change: str(data.change), modify: str(data.modify), retire: str(data.retire), file,
     };
     checkChange(story.change, id, file);
@@ -120,7 +123,7 @@ export function collectStories(ctx: StoryContext): { stories: Story[]; problems:
       const beat: Beat = {
         id: raw.id, ref, story: id, renders: toArr<string>(raw.renders).map(String), files: [],
         asks: str(raw.asks), claim: str(raw.claim), proof: str(raw.proof), backs: toArr<string>(raw.backs).map(String), backing: [],
-        next: str(raw.next), change: str(raw.change), modify: str(raw.modify), retire: str(raw.retire), why: [],
+        next: str(raw.next), leads: [...new Set(toArr<string>(raw.leads).map(String))], change: str(raw.change), modify: str(raw.modify), retire: str(raw.retire), why: [],
       };
       checkChange(beat.change, ref, file);
       checkChange(beat.modify, ref, file);
@@ -153,6 +156,11 @@ export function collectStories(ctx: StoryContext): { stories: Story[]; problems:
     }
     for (const b of story.beats) {
       if (b.next && !seen.has(b.next)) err('reference', `Beat "${b.ref}" leads to "${b.next}", which is not a beat of story "${id}".`, b.ref, file);
+      // "leads" is a way to another page: a story, or a beat of another story.
+      for (const t of b.leads) {
+        if (t === id || t.startsWith(`${id}/`)) err('reference', `Beat "${b.ref}" leads to "${t}", which is its own story. Use "next:" for a jump inside a story.`, b.ref, file);
+        else if (!knownStories.has(t) && !knownBeats.has(t)) err('reference', `Beat "${b.ref}" leads to "${t}", which is not a story or a beat. Write it as story or story/beat.`, b.ref, file);
+      }
     }
 
     // Each claim against what backs it. A beat with no claim (a heading, a form) is never checked.

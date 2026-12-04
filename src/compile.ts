@@ -21,6 +21,7 @@ import { reach } from './reach.js';
 import { cleanDocsSetting, CONFIRMED_FILE, hasModel, MODEL_DIR, readApprovals, readConfirmations } from './paths.js';
 import crypto from 'node:crypto';
 import { findNode, nodeProblem, resolveRef, type RefIndex, type Resolved } from './refs.js';
+import { buildPlot } from './plot.js';
 import { beatLine, collectStories, expectLine, worst, type Cause, type Standing } from './story.js';
 import { isSecretName, securityFindings, type SecurityView } from './security.js';
 import { isColor, lowContrast, resolveStyle, type StyleInput } from './style.js';
@@ -192,6 +193,10 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
   const docsHome = cleanDocsSetting(sys.docs) ?? `${mdir}/docs`;
   if (sys.docs !== undefined && !cleanDocsSetting(sys.docs)) err('schema', `docs: "${sys.docs}" is not a folder inside the repo.`, undefined, `${mdir}/system.yaml`);
   else if (sys.docs !== undefined && !fs.existsSync(path.join(root, docsHome))) warn('reference', `docs: "${docsHome}" in system.yaml names a folder that does not exist.`, undefined, `${mdir}/system.yaml`);
+
+  // Where pictures of beats live, if anywhere: `stories.pictures:` in system.yaml. Armature only shows them.
+  const picturesHome = sys.stories?.pictures === undefined ? undefined : cleanDocsSetting(sys.stories.pictures) ?? undefined;
+  if (sys.stories?.pictures !== undefined && !picturesHome) err('schema', `stories.pictures: "${sys.stories.pictures}" is not a folder inside the repo.`, undefined, `${mdir}/system.yaml`);
 
   // How the viewer looks: `style:` in system.yaml. The schema knows the names; the values are checked
   // here, since the viewer writes them into a stylesheet.
@@ -1569,6 +1574,9 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
     }
     return found;
   }
+  // ---- the plot: the stories joined into one map, with the ways between beats ----
+  const { plot, problems: plotProblems } = buildPlot(stories, (text) => resolveRef(refIx, text)?.id ?? null);
+  for (const p of plotProblems) warn(p.code, p.message, p.ref, p.file);
   const COVERABLE = ['interface', 'link', 'shape', 'flow'];
   for (const q of reqs.values()) {
     const out: string[] = [];
@@ -1832,6 +1840,7 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
       name: sys.name ?? path.basename(root),
       dir: mdir,
       docs: docsHome,
+      ...(picturesHome ? { pictures: picturesHome } : {}),
       headline: sys.headline ?? '',
       description: sys.description,
       budget,
@@ -1851,6 +1860,7 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
     shapes: [...shapes.values()].sort((a, b) => a.id.localeCompare(b.id)),
     flows,
     stories,
+    plot,
     changes: [...changes.values()].sort((a, b) => a.order - b.order || a.id.localeCompare(b.id)),
     problems,
     unowned: unowned.slice(0, 300),

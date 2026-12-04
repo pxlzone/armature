@@ -3,6 +3,7 @@ shared: false
 role: reads stories, checks claims
 tech: [typescript, yaml]
 change: stories
+modify: plot
 description: >-
   A story is a page told in order. Each beat holds the question a reader has at that point, the
   claim the page makes there and the parts of the model that back the claim. This module reads
@@ -21,7 +22,7 @@ reads:
   - project.model#stories
 
 rules:
-  - A beat is not a node. It holds no data and moves none, so it never appears on the architecture map and never counts against a view's budget.
+  - A beat is not a node. It holds no data and moves none, so it never appears on the architecture map and never counts against a view's budget. The plot is a map of its own, where beats are the tiles.
   - Whether a claim is backed is computed from the status of what it names. Never add a field in which a person types that a claim holds.
   - A story holds what a page means to say. How a page performs is not part of the model, and no number about it goes into a story file.
   - A model with no stories adds nothing to any answer, and a story with nothing wrong in it adds no line to "armature check".
@@ -51,3 +52,10 @@ requirements:
     text: After a rename, no beat names the old name in what backs it, and a renamed story or beat is rewritten wherever a change or a document names it.
   - id: manifest-lists-beats-and-files
     text: The manifest lists every story, its beats in order, the files each beat renders and the commit, and nothing else from the model.
+  - id: leads-resolve
+    change: plot
+    text: A beat's "leads" names stories or beats of other stories. One that names nothing, or the beat's own story, is an error.
+  - id: manifest-lists-ways
+    change: plot
+    text: The manifest lists, for each beat, where it leads, and for each story whether it is an entry, and still nothing else from the model.
+

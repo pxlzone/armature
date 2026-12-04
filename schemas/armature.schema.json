@@ -599,6 +599,17 @@
           "type": "string",
           "description": "The folder that holds the documents, relative to the repo. Every Markdown file in it needs a kind. Default: docs inside the model folder (armature/docs)."
         },
+        "stories": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Settings for stories.",
+          "properties": {
+            "pictures": {
+              "type": "string",
+              "description": "A folder with pictures of beats, relative to the repo: <story>/<beat>-<width>[-<n>].jpg, .png or .webp. The viewer shows them in a beat's panel. Optional; Armature never writes it."
+            }
+          }
+        },
         "accept": {
           "type": "array",
           "description": "Warnings the team has looked at and accepts, each with a reason.",
@@ -801,6 +812,10 @@
           "$ref": "#/$defs/slug",
           "description": "The beat a reader is led to, when it is not the next one in the file."
         },
+        "leads": {
+          "$ref": "#/$defs/strings",
+          "description": "Where the beat sends a reader on another page: stories, or beats of other stories as story/beat."
+        },
         "change": {
           "type": "string"
         },
@@ -836,6 +851,10 @@
         "goal": {
           "type": "string",
           "description": "The action the story leads to: a reference into the model."
+        },
+        "entry": {
+          "type": "boolean",
+          "description": "Readers arrive at this story from outside: search, a link."
         },
         "beats": {
           "type": "array",

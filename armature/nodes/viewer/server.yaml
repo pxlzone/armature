@@ -1,4 +1,5 @@
 kind: service
+modify: plot
 role: serves graph and documents
 tech: [node]
 code: [src/server.ts]
@@ -34,6 +35,12 @@ accepts:
     gives: DiffText
     auth: local
     note: What one file holds that the last commit does not, by path. Only for a file an agent session shown on the page edited.
+  - id: picture
+    via: http
+    route: GET /picture
+    auth: local
+    change: plot
+    note: One image of a beat, by story, beat and width, from the folder system.yaml names under "stories.pictures". Nothing outside that folder and nothing that is not an image.
   - id: approve
     via: http
     route: POST /approve
@@ -63,3 +70,9 @@ requirements:
     text: A change is approved only by a request that carries the page's token from the server's own host and origin.
     tests: test/review.test.ts
     match: refuses a request that does not come from the page the server gave out
+  - id: pictures-stay-in-their-folder
+    kind: security
+    change: plot
+    text: A picture is served only from the folder the model names, only as an image type, and a path that leaves the folder is refused.
+    covers: [viewer.server#picture]
+

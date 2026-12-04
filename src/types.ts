@@ -510,6 +510,8 @@ export interface Beat {
   backs: string[];
   backing: Backing[];
   next?: string;
+  /** Where the beat sends a reader on another page: stories, or beats of other stories as story/beat. */
+  leads: string[];
   change?: string;
   modify?: string;
   retire?: string;
@@ -526,11 +528,26 @@ export interface Story {
   headline: string;
   audience?: string;
   goal?: string;
+  /** Readers arrive here from outside. */
+  entry?: boolean;
   beats: Beat[];
   change?: string;
   modify?: string;
   retire?: string;
   file: string;
+}
+
+/** One way a reader can take through the plot. `to` is a beat (story/beat), a story, or a goal's reference. */
+export interface PlotWay {
+  from: string;
+  to: string;
+  kind: 'follows' | 'next' | 'leads' | 'goal';
+}
+
+/** A site's whole story: its stories in the order a reader can reach them, and every way between beats. */
+export interface Plot {
+  stories: string[];
+  ways: PlotWay[];
 }
 
 /** What a change expects of one beat, approved with the change. */
@@ -651,6 +668,8 @@ export const WARNING_INFO: Record<string, { group: WarningGroup; what: string }>
   'accept-reason': { group: 'incomplete', what: 'An accepted warning gives no reason.' },
   'stale-accept': { group: 'incomplete', what: 'An accept entry in system.yaml matches no warning any more. Remove it.' },
   'unbacked-claim': { group: 'incomplete', what: 'A beat of a story claims something the system does not stand behind yet: what it names is planned, being built, stale, failing, being retired, or not seen in the code.' },
+  'unreached-story': { group: 'incomplete', what: 'No beat leads to a story, and it is not marked as an entry, so the plot has no way into it.' },
+  'dead-end-story': { group: 'incomplete', what: 'A story has no goal and its last beat leads nowhere, so the plot stops there.' },
   'bare-claim': { group: 'incomplete', what: 'A beat of a story makes a claim and names nothing in "backs:", so nothing can say whether the system stands behind it.' },
 };
 
@@ -673,6 +692,8 @@ export interface Graph {
     dir: string;
     /** The folder that holds the documents: `docs:` in system.yaml, or armature/docs. */
     docs: string;
+    /** The folder that holds pictures of beats: `stories.pictures:` in system.yaml. Absent when none is named. */
+    pictures?: string;
     headline: string;
     description?: string;
     budget: number;
@@ -700,6 +721,8 @@ export interface Graph {
   flows: Flow[];
   /** Pages told in order, from armature/stories/. An empty list when the model has none. */
   stories: Story[];
+  /** The stories joined into one map. Empty when the model has none. */
+  plot: Plot;
   changes: Change[];
   problems: Problem[];
   unowned: string[];

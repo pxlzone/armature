@@ -1,0 +1,16 @@
+title: The plot, a site's whole story as a map of its own
+state: done
+order: 2
+after: [stories]
+why: >-
+  Stories put each page into the model, but nothing shows them. A person cannot see what a site tells from the first beat to the goal, where a reader can go from each beat, how one page hands over to another, or which beats stand on nothing. "armature stories" prints a list, and the viewer has no place for a story at all. The plot is a second map in the viewer, beside the architecture: every story of the repo as a group, every beat as a tile in order, the ways from one page to another as lines, and the goal each story leads to. It is the whole site's story at once, with all its beats.
+done_when:
+  - In "armature view" on a repo with stories, a lens named Plot draws every story as a group and every beat as a tile in the order of the file, with a line from each beat to the next.
+  - A beat that names "leads" draws a line to the story or the beat it leads to, across groups, and a story's last beat draws a line to the story's goal.
+  - Expand all shows every beat of every story at once; a collapsed story is one tile with its count of beats and of claims that do not stand.
+  - A beat's tile shows its number, its question and the state of its claim, never by colour alone; a beat a change adds is drawn dashed, as planned nodes are.
+  - Picking a beat opens its question, claim, proof, what backs it with the status of each, the files that draw it, and the changes that touch it with what they expect; picking a backing opens that element on the architecture map.
+  - When pictures of a beat exist in the folder the model names, the panel shows them by width; with none, nothing is missing from the map.
+  - Running "armature check" reports a "leads" that names nothing as an error, and warns about a story no beat leads to that is not marked as an entry, and about a story that ends with no goal and no way on.
+  - A repo with no stories shows no Plot lens and gets the same check output as before.
+  - SPEC.md, the schema and the armature-language skill describe "leads", "entry" and the Plot lens, and "npm test" passes.

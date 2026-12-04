@@ -259,12 +259,65 @@ describe('stories', () => {
     const m = JSON.parse(storiesJson(compile(root)));
     expect(Object.keys(m).sort()).toEqual(['commit', 'stories']);
     expect(m.stories).toEqual([{
-      id: 'pricing', title: 'Pricing page', file: 'armature/stories/pricing.yaml',
+      id: 'pricing', title: 'Pricing page', file: 'armature/stories/pricing.yaml', entry: false,
       beats: [
-        { id: 'price', ref: 'pricing/price', files: ['web/pricing/plans.tsx'] },
-        { id: 'refund', ref: 'pricing/refund', files: ['web/pricing/refund.tsx'] },
-        { id: 'signup', ref: 'pricing/signup', files: ['web/pricing/plans.tsx', 'web/pricing/refund.tsx'] },
+        { id: 'price', ref: 'pricing/price', files: ['web/pricing/plans.tsx'], leads: [] },
+        { id: 'refund', ref: 'pricing/refund', files: ['web/pricing/refund.tsx'], leads: [] },
+        { id: 'signup', ref: 'pricing/signup', files: ['web/pricing/plans.tsx', 'web/pricing/refund.tsx'], leads: [] },
       ],
     }]);
+  });
+
+  const HOME = [
+    'title: Home page',
+    'headline: A buyer learns what the shop sells and goes to the price.',
+    'entry: true',
+    'beats:',
+    '  - id: hero',
+    '    renders: web/pricing/plans.tsx',
+    '    asks: What is this?',
+    '  - id: plans',
+    '    renders: web/pricing/plans.tsx',
+    '    asks: Is there a plan for me?',
+    '    leads: [pricing, pricing/refund]',
+    '',
+  ].join('\n');
+
+  it('resolves where a beat leads, and refuses a way that names nothing or its own story [req core.stories:leads-resolve]', () => {
+    write('armature/stories/pricing.yaml', STORY);
+    write('armature/stories/home.yaml', HOME);
+    const g = compile(root);
+    expect(errors(g)).toEqual([]);
+    expect(g.stories.find((s) => s.id === 'home')!.beats[1]!.leads).toEqual(['pricing', 'pricing/refund']);
+    expect(g.stories.find((s) => s.id === 'home')!.entry).toBe(true);
+    // A way written twice is one way.
+    write('armature/stories/home.yaml', HOME.replace('[pricing, pricing/refund]', '[pricing, pricing/refund, pricing]'));
+    const twice = compile(root);
+    expect(twice.stories.find((s) => s.id === 'home')!.beats[1]!.leads).toEqual(['pricing', 'pricing/refund']);
+    expect(twice.plot.ways.filter((w) => w.from === 'home/plans' && w.to === 'pricing')).toHaveLength(1);
+    write('armature/stories/home.yaml', HOME.replace('[pricing, pricing/refund]', '[nowhere, pricing/gone, home/hero, home]'));
+    const bad = errors(compile(root)).join('\n');
+    expect(bad).toContain('leads to "nowhere", which is not a story or a beat');
+    expect(bad).toContain('leads to "pricing/gone", which is not a story or a beat');
+    expect(bad).toContain('leads to "home/hero", which is its own story');
+    expect(bad).toContain('leads to "home", which is its own story');
+  });
+
+  it('lists in the manifest where each beat leads and which story is an entry [req core.stories:manifest-lists-ways]', () => {
+    write('armature/stories/pricing.yaml', STORY);
+    write('armature/stories/home.yaml', HOME);
+    const m = JSON.parse(storiesJson(compile(root)));
+    const home = m.stories.find((s: { id: string }) => s.id === 'home');
+    expect(home.entry).toBe(true);
+    expect(home.beats.map((b: { leads: string[] }) => b.leads)).toEqual([[], ['pricing', 'pricing/refund']]);
+    expect(Object.keys(home).sort()).toEqual(['beats', 'entry', 'file', 'id', 'title']);
+    expect(Object.keys(home.beats[0]).sort()).toEqual(['files', 'id', 'leads', 'ref']);
+  });
+
+  it('shows and diffs where a beat leads', () => {
+    write('armature/stories/pricing.yaml', STORY);
+    write('armature/stories/home.yaml', HOME);
+    expect(show(compile(root), 'home/plans')).toContain('leads to: pricing, pricing/refund');
+    expect(show(compile(root), 'story:home')).toContain('entry: readers arrive here from outside');
   });
 });
