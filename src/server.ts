@@ -85,9 +85,12 @@ const PICTURE_ID = /^[a-z0-9][a-z0-9_-]*$/;
 
 /** A picture's file name for a beat: <beat>-<width>[-<n>].<image type>. Null when the name is anything else. */
 function pictureParts(beat: string, name: string): { width: number; n: number; type: string } | null {
-  const m = /^(.+)-(\d{2,5})(?:-(\d{1,3}))?\.(jpe?g|png|webp)$/i.exec(name);
-  if (!m || m[1] !== beat) return null;
-  return { width: Number(m[2]), n: Number(m[3] ?? 1), type: PICTURE_TYPES[m[4]!.toLowerCase()]! };
+  // The beat is known, so it is taken off first: a pattern that guessed where the beat ends would read
+  // "hero-390-12.png" as a beat "hero-390" at width 12.
+  if (!name.startsWith(`${beat}-`)) return null;
+  const m = /^(\d{2,5})(?:-(\d{1,3}))?\.(jpe?g|png|webp)$/i.exec(name.slice(beat.length + 1));
+  if (!m) return null;
+  return { width: Number(m[1]), n: Number(m[2] ?? 1), type: PICTURE_TYPES[m[3]!.toLowerCase()]! };
 }
 
 /** The story's folder inside the pictures folder, or null when it is not a real folder inside it. */
@@ -266,7 +269,9 @@ export function serve(root: string, port: number, github: boolean, opts: { idleM
       const beat = q.get('beat') ?? '';
       let folder: string | undefined;
       try {
-        folder = compile(root).system.pictures;
+        // The model as last compiled: a beat's panel asks once for the list and once for every picture.
+        owners ??= compile(root);
+        folder = owners.system.pictures;
       } catch {
         folder = undefined;
       }

@@ -223,6 +223,15 @@ describe('pictures of a beat', () => {
     expect(beatPictures(root, 'armature/storyboard', 'nowhere', 'hero')).toEqual([]);
   });
 
+  it('reads a part number of any length, and a beat whose name ends in a number', () => {
+    put('armature/storyboard/long/hero-390-9.png');
+    put('armature/storyboard/long/hero-390-12.png');
+    put('armature/storyboard/long/hero-2024-390-120.webp');
+    expect(beatPictures(root, 'armature/storyboard', 'long', 'hero')).toEqual([{ name: 'hero-390-9.png', width: 390, n: 9 }, { name: 'hero-390-12.png', width: 390, n: 12 }]);
+    expect(beatPictures(root, 'armature/storyboard', 'long', 'hero-2024')).toEqual([{ name: 'hero-2024-390-120.webp', width: 390, n: 120 }]);
+    expect(readPicture(root, 'armature/storyboard', 'long', 'hero', 'hero-390-12.png')!.type).toBe('image/png');
+  });
+
   it('serves a picture only from its folder and only as an image [req viewer.server:pictures-stay-in-their-folder]', () => {
     const dir = 'armature/storyboard';
     expect(readPicture(root, dir, 'home', 'hero', 'hero-375.jpg')).toMatchObject({ type: 'image/jpeg' });

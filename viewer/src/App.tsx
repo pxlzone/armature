@@ -1038,7 +1038,7 @@ export function App() {
           {settingsOpen && <SettingsDialog s={settings} set={updateSettings} plannedCount={plannedCount} modelPalette={modelStyle?.palette} onClose={closeSettings} />}
         </div>
       </header>}
-      <div className={`main${lens === 'plot' ? ' plot-on' : ''}`}>
+      <div className={`main${lens === 'plot' ? ' plot-on' : ''}${showProblems ? ' checks-on' : ''}`}>
         {lens === 'plot' && (
           <PlotMap
             graph={graph}
@@ -1047,6 +1047,7 @@ export function App() {
             pickOnOpen={plotPick}
             changeId={plotChange}
             clearChange={() => setPlotChange(null)}
+            onPick={() => setShowProblems(false)}
           />
         )}
         <div className="canvas">

@@ -500,7 +500,8 @@ a.live-follow:hover { border-color: var(--accent); color: var(--accent); }
 .ssheet-what.link:hover { color: var(--accent); text-decoration-color: var(--accent); }
 
 /* The Plot lens: its own map and panel take the place of the architecture's. */
-.main.plot-on > .canvas:not(.plot-canvas), .main.plot-on > .panel:not(.plot-panel) { display: none; }
+/* The checks are the one panel the two maps share: while they are open, they stand in for the plot's panel. */
+.main.plot-on > .canvas:not(.plot-canvas), .main.plot-on:not(.checks-on) > .panel:not(.plot-panel), .main.plot-on.checks-on > .plot-panel { display: none; }
 .plot-col { fill: color-mix(in srgb, var(--panel) 70%, var(--canvas)); stroke: var(--line); stroke-width: 1.2; }
 .plot-story { cursor: pointer; }
 .plot-story.planned .plot-col { stroke-dasharray: 6 5; stroke: var(--ink-3); }

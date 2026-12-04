@@ -16,6 +16,8 @@ interface Props {
   /** A change picked in the Work lens: its stories and beats are lit. */
   changeId?: string | null;
   clearChange?: () => void;
+  /** Called when something on the plot is picked, so what covers its panel can step aside. */
+  onPick?: () => void;
 }
 
 interface Picture {
@@ -43,7 +45,7 @@ export function wrap(text: string, max: number, lines: number): string[] {
   return [...out.slice(0, lines - 1), clip(`${out[lines - 1]} ${out.slice(lines).join(' ')}`, max)].map((l) => clip(l, max));
 }
 
-export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, clearChange }: Props) {
+export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, clearChange, onPick }: Props) {
   const stories = graph.stories ?? [];
   // A small site opens whole; a large one starts as its stories, and Expand all shows every beat.
   const [open, setOpen] = useState<Set<string>>(() => new Set(stories.length <= 3 ? stories.map((s) => s.id) : []));
@@ -56,11 +58,17 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
   // What a picked change touches: lit while nothing else is selected, with its stories open.
   const touched = useMemo(() => (changeId ? changeOnPlot(graph, changeId) : null), [graph, changeId]);
   const touchedIds = useMemo(() => new Set(touched ? [...touched.beats, ...touched.stories.map((s) => `s:${s}`)] : []), [touched]);
+  // Keyed on what the change touches, not on the graph: a reload of the same model must not drop
+  // what the reader picked or reopen what they closed.
+  const touchedKey = touched ? touched.beats.join(' ') : null;
   useEffect(() => {
     if (!touched) return;
     setSel(null);
     setOpen((prev) => new Set([...prev, ...touched.beats.map((b) => b.split('/')[0]!)]));
-  }, [touched]);
+  }, [changeId, touchedKey]);
+  useEffect(() => {
+    if (sel) onPick?.();
+  }, [sel]);
   // Arriving from another lens with a beat or a story in hand.
   useEffect(() => {
     if (!pickOnOpen) return;
@@ -93,6 +101,36 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
     });
   };
 
+  // The wheel listener must be non-passive, or the browser zooms the whole page on pinch and a
+  // sideways swipe goes back a page.
+  useEffect(() => {
+    const el = svgRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent): void => {
+      e.preventDefault();
+      const r = el.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+      else setTf((t) => ({ ...t, x: t.x - e.deltaX, y: t.y - e.deltaY }));
+    };
+    const stop = (e: Event): void => e.preventDefault();
+    el.addEventListener('wheel', onWheel, { passive: false });
+    el.addEventListener('gesturestart', stop);
+    el.addEventListener('gesturechange', stop);
+    return () => {
+      el.removeEventListener('wheel', onWheel);
+      el.removeEventListener('gesturestart', stop);
+      el.removeEventListener('gesturechange', stop);
+    };
+  }, []);
+
+  /** A click on a tile, unless it is the end of a drag that moved the map. */
+  const onTile = (act: () => void) => (e: React.MouseEvent): void => {
+    e.stopPropagation();
+    if (dragging) return;
+    onPick?.();
+    act();
+  };
+
   const toggle = (id: string): void => {
     setOpen((prev) => {
       const next = new Set(prev);
@@ -119,6 +157,8 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
       if (l.from === sel) lit.add(l.to);
       if (l.to === sel) lit.add(l.from);
     }
+    // A picked story keeps its own beats in view.
+    if (selected?.kind === 'story') for (const b of selected.story!.beats) lit.add(b.ref);
   }
   // With a change picked and nothing selected, what the change touches stands out and the rest steps back.
   const byChange = !sel && touchedIds.size > 0;
@@ -131,7 +171,7 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
     const bad = notStanding(st);
     const cls = `plot-story${t.planned ? ' planned' : ''}${sel === t.id ? ' sel' : ''}${byChange && touchedIds.has(t.id) ? ' by-change' : ''}${sel && !lit.has(t.id) && !(selected?.story?.id === st.id) ? ' dim' : ''}`;
     return (
-      <g key={t.id} className={cls} transform={`translate(${t.x} ${t.y})`} onClick={(e) => { e.stopPropagation(); setSel(t.id); }} onDoubleClick={(e) => { e.stopPropagation(); toggle(st.id); }}>
+      <g key={t.id} className={cls} transform={`translate(${t.x} ${t.y})`} onClick={onTile(() => setSel(t.id))} onDoubleClick={(e) => { e.stopPropagation(); toggle(st.id); }}>
         <rect className="plot-col" width={t.w} height={t.h} rx={14} />
         <text className="plot-title" x={PAD} y={24}>{clip(st.title, 26)}</text>
         {st.entry && (
@@ -148,7 +188,7 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
             {st.beats.length} beat{st.beats.length === 1 ? '' : 's'}{bad ? ` · ${bad} claim${bad === 1 ? '' : 's'} not standing` : ''}
           </text>
         )}
-        <g className="plot-toggle" transform={`translate(${t.w - 26} ${t.open ? 34 : STORY_HEAD + 2})`} onClick={(e) => { e.stopPropagation(); toggle(st.id); }} role="button" aria-label={t.open ? `Close ${st.title}` : `Open ${st.title}`}>
+        <g className="plot-toggle" transform={`translate(${t.w - 26} ${t.open ? 34 : STORY_HEAD + 2})`} onClick={onTile(() => toggle(st.id))} role="button" aria-label={t.open ? `Close ${st.title}` : `Open ${st.title}`}>
           <rect width={18} height={18} rx={5} />
           <text x={9} y={13.5} textAnchor="middle">{t.open ? '−' : '+'}</text>
         </g>
@@ -161,7 +201,7 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
     const s = standing(b);
     const cls = `plot-beat ${s}${t.planned ? ' planned' : ''}${t.touched ? ' touched' : ''}${sel === t.id ? ' sel' : ''}${byChange && touchedIds.has(t.id) ? ' by-change' : ''}${dimmed(t.id) ? ' dim' : ''}`;
     return (
-      <g key={t.id} className={cls} transform={`translate(${t.x} ${t.y})`} onClick={(e) => { e.stopPropagation(); setSel(t.id); }}>
+      <g key={t.id} className={cls} transform={`translate(${t.x} ${t.y})`} onClick={onTile(() => setSel(t.id))}>
         <title>{`${b.ref}: ${STANDING[s].word}`}</title>
         <rect className="plot-tile" width={t.w} height={t.h} rx={10} />
         <circle className="plot-num" cx={18} cy={18} r={10} />
@@ -182,7 +222,7 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
   );
 
   const renderGoal = (t: PlotTile) => (
-    <g key={t.id} className={`plot-goal${sel === t.id ? ' sel' : ''}${sel && !lit.has(t.id) ? ' dim' : ''}`} transform={`translate(${t.x} ${t.y})`} onClick={(e) => { e.stopPropagation(); setSel(t.id); }}>
+    <g key={t.id} className={`plot-goal${sel === t.id ? ' sel' : ''}${sel && !lit.has(t.id) ? ' dim' : ''}`} transform={`translate(${t.x} ${t.y})`} onClick={onTile(() => setSel(t.id))}>
       <rect className="plot-tile" width={t.w} height={t.h} rx={27} />
       <text className="plot-goal-label" x={t.w / 2} y={22} textAnchor="middle">goal</text>
       <text className="plot-id" x={t.w / 2} y={40} textAnchor="middle">{clip(t.goal ?? '', 24)}</text>
@@ -198,11 +238,6 @@ export function PlotMap({ graph, openNode, openChange, pickOnOpen, changeId, cle
           className={dragging ? 'drag' : ''}
           role="img"
           aria-label={`The plot of ${graph.system.name}: ${stories.length} stories and ${beats} beats. Drag or scroll to pan, hold Control and scroll to zoom.`}
-          onWheel={(e) => {
-            const r = svgRef.current!.getBoundingClientRect();
-            if (e.ctrlKey || e.metaKey) zoomBy(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
-            else setTf((t) => ({ ...t, x: t.x - e.deltaX, y: t.y - e.deltaY }));
-          }}
           onPointerDown={(e) => { drag.current = { x: e.clientX, y: e.clientY, moved: false }; }}
           onPointerMove={(e) => {
             const d = drag.current;

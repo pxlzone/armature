@@ -28334,12 +28334,13 @@ var PICTURE_TYPES = {
 var PICTURE_ID = /^[a-z0-9][a-z0-9_-]*$/;
 /** A picture's file name for a beat: <beat>-<width>[-<n>].<image type>. Null when the name is anything else. */
 function pictureParts(beat, name) {
-	const m = /^(.+)-(\d{2,5})(?:-(\d{1,3}))?\.(jpe?g|png|webp)$/i.exec(name);
-	if (!m || m[1] !== beat) return null;
+	if (!name.startsWith(`${beat}-`)) return null;
+	const m = /^(\d{2,5})(?:-(\d{1,3}))?\.(jpe?g|png|webp)$/i.exec(name.slice(beat.length + 1));
+	if (!m) return null;
 	return {
-		width: Number(m[2]),
-		n: Number(m[3] ?? 1),
-		type: PICTURE_TYPES[m[4].toLowerCase()]
+		width: Number(m[1]),
+		n: Number(m[2] ?? 1),
+		type: PICTURE_TYPES[m[3].toLowerCase()]
 	};
 }
 /** The story's folder inside the pictures folder, or null when it is not a real folder inside it. */
@@ -28560,7 +28561,8 @@ function serve(root, port, github, opts = {}) {
 			const beat = q.get("beat") ?? "";
 			let folder;
 			try {
-				folder = compile$1(root).system.pictures;
+				owners ??= compile$1(root);
+				folder = owners.system.pictures;
 			} catch {
 				folder = void 0;
 			}
