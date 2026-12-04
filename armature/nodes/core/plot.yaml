@@ -1,0 +1,36 @@
+kind: library
+shared: false
+role: joins stories into one plot
+tech: [typescript]
+change: plot
+description: >-
+  The plot is a site's whole story: every story, every beat in order, and the ways a reader can take
+  from one beat to the next, to another page, and to a story's goal. This module builds it from the
+  stories the model holds, and says where the plot breaks: a way that leads nowhere, a story nothing
+  leads to, a story with no way on. The viewer draws what it returns and decides nothing itself.
+code: [src/plot.ts]
+tests: [test/plot.test.ts]
+
+accepts:
+  - id: build
+    via: in-process
+    takes: Story
+    gives: Plot
+    note: buildPlot(stories, resolve) returns the stories in the order a reader can reach them, every way between beats, and the problems found. It reads no file.
+
+rules:
+  - The plot is a map of its own. A beat never appears on the architecture map, and a node never appears on the plot, except the goal a story ends in.
+  - Where a beat leads is said by the page's author in "leads". Never guess a way from the links in a page's code.
+  - A model with no stories has no plot, and adds nothing to any answer.
+
+requirements:
+  - id: every-beat-once
+    text: The plot holds every beat of every story exactly once, in the order of its story's file.
+  - id: ways-are-typed
+    text: Every way is one of four kinds - to the following beat, a "next" jump inside the story, a "leads" to another story or one of its beats, and from a story's last beat to its goal.
+  - id: entries-first
+    text: Stories come in the order a reader can reach them, entries first, and a story reached only through a loop still gets one place.
+  - id: breaks-are-said
+    text: A story that no beat leads to and that is not an entry is reported, and so is a story with no goal whose last beat leads nowhere. Both are in the incomplete group, so neither fails a build.
+  - id: plot-is-optional
+    text: With no stories, the plot is empty and no problem is added.

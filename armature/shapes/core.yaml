@@ -20,6 +20,7 @@ PullRequest:
 # A page told in order, and what each step of it claims. Planned with the change "stories".
 Story:
   change: stories
+  modify: plot
   note: One file under armature/stories/. The id is the file name.
   fields:
     id: string
@@ -27,6 +28,7 @@ Story:
     headline: string
     audience: string?
     goal: string?
+    entry: bool?
     beats: Beat[]
     change: string?
     modify: string?
@@ -35,6 +37,7 @@ Story:
 
 Beat:
   change: stories
+  modify: plot
   note: One step of a story, written as story/beat. The state is computed from what the claim names, and absent when the beat makes no claim.
   fields:
     id: string
@@ -48,6 +51,7 @@ Beat:
     backs: string[]
     backing: json
     next: string?
+    leads: string[]
     change: string?
     modify: string?
     retire: string?
@@ -64,3 +68,19 @@ Expectation:
 # What agent sessions are doing right now, for the viewer.
 Live:
   source: src/types.ts#Live
+
+Plot:
+  change: plot
+  note: The whole site's story. Part of the graph; empty when the model has no stories.
+  fields:
+    stories: string[]
+    ways: PlotWay[]
+
+PlotWay:
+  change: plot
+  note: One way a reader can take. "to" is a beat (story/beat), a story, or the goal's interface.
+  fields:
+    from: string
+    to: string
+    kind: enum(follows|next|leads|goal)
+

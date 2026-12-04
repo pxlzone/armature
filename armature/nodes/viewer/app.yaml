@@ -1,6 +1,7 @@
 kind: app
 role: zoomable map with lenses
 tech: [react, elk, typescript]
+modify: plot
 code: [viewer/src/**, viewer/index.html]
 tests: [test/view.test.ts]
 client: true
@@ -16,6 +17,8 @@ calls:
   - to: viewer.server#live
   - to: viewer.server#diff
   - to: viewer.server#approve
+  - to: viewer.server#picture
+    change: plot
 
 rules:
   - The viewer never edits the model, except to approve a change when a person clicks Approve.
@@ -27,3 +30,19 @@ requirements:
     text: A link between two nodes inside groups is drawn between the deepest nodes on screen.
     tests: test/view.test.ts
     match: lifts edges from inside a group
+  - id: plot-draws-every-beat
+    change: plot
+    text: The Plot lens draws each story as a group and each of its beats as a tile, in the order of the file, with a line from a beat to the one that follows or that "next" names.
+  - id: plot-crosses-pages
+    change: plot
+    text: A beat's "leads" is drawn as a line to the story or beat it names, and a story's goal as a line from its last beat to the goal's tile. A collapsed story keeps the lines of the beats inside it.
+  - id: plot-shows-standing
+    change: plot
+    text: A beat's tile says whether its claim is backed, unbacked, unchecked or absent, with a mark and a word as well as a colour, and a beat or story a change adds is drawn as planned.
+  - id: plot-opens-backing
+    change: plot
+    text: A beat's panel lists what backs its claim with the status of each, and picking one opens that element on the architecture map.
+  - id: plot-is-optional
+    change: plot
+    text: With no stories in the model there is no Plot lens, and nothing else in the viewer changes.
+

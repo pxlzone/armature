@@ -52,6 +52,9 @@ calls:
   - to: core.stories#collect
     change: stories
     note: After statuses are computed, so a claim can be held against the state of what backs it. Beats then join their changes like every other element.
+  - to: core.plot#build
+    change: plot
+    note: After the stories are collected. The plot goes into the graph the viewer and the commands read.
   - to: outside.git#commands
   - to: outside.github#pull-requests
 

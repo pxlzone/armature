@@ -1,0 +1,12 @@
+headline: The page draws every story and its beats from the graph, and asks for a beat's pictures only when a person opens it.
+trigger: A person picks the Plot lens
+change: plot
+steps:
+  - developer -> viewer.app#diagram
+  - viewer.app -> viewer.server#graph
+  - viewer.server -> core.compiler#compile
+  - step: core.compiler -> core.plot#build
+    note: Every story, every beat and every way between them, in the order a reader can reach them.
+  - viewer.server#graph -> viewer.app
+  - step: viewer.app -> viewer.server#picture
+    note: Only for the beat a person opened, and only when the model names a pictures folder.
