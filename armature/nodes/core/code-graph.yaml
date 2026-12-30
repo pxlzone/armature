@@ -31,6 +31,14 @@ requirements:
     text: A code file no entry point reaches is reported, and one that an entry point reaches is not.
     tests: test/islands.test.ts
     match: finds entry points and reports only truly dead files
+  - id: follows-package-exports
+    text: An import of a workspace package's subpath resolves to the file its package.json exports name, whatever that file is called.
+    tests: test/code.test.ts
+    match: resolves a workspace subpath through the exports
+  - id: keeps-every-use
+    text: Every use of a top-level symbol in a large file is indexed, so the callers of a symbol are complete.
+    tests: test/code.test.ts
+    match: reads a source file of several hundred kilobytes
   - id: skips-unchanged-files
     text: A second index run reads only the files that changed.
     tests: test/code.test.ts

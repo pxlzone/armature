@@ -639,6 +639,8 @@ export const WARNING_INFO: Record<string, { group: WarningGroup; what: string }>
   'stale-confirmation': { group: 'wrong', what: 'A requirement was confirmed by a person reading the code, and the files of its node changed since. Read them again, then run "armature confirm <node:requirement>".' },
   'untested-requirement': { group: 'incomplete', what: 'Requirements of a node with code name no test: no "tests:", no "match:", and no test title tagged "[req node:id]". They stay unverified whatever the tests do.' },
   'unread-node': { group: 'incomplete', what: 'A node owns files, none in a language the code index reads (configuration, for instance), so its links, interfaces and requirements are not checked against them.' },
+  'unread-file': { group: 'incomplete', what: 'A source file is too large for the code index, so its symbols, imports, tables and routes are missing from every answer.' },
+  'missing-test-tag': { group: 'incomplete', what: 'A requirement names a test tag ("match: [req node:id]") that no test title carries, so no test report can verify it.' },
   'no-auth': { group: 'incomplete', what: 'An entry point (an interface an actor, an outside system or a client links to) does not say who may call it. Add "auth:".' },
   'no-security-requirement': { group: 'incomplete', what: 'An entry point reaches sensitive data and no requirement of kind security covers it.' },
   'undeclared-secret': { group: 'incomplete', what: 'A node\'s code reads an environment variable that looks like a credential, and its "secrets:" does not list it.' },

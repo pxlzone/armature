@@ -11,7 +11,7 @@ import type {
 import { warningGroup } from './types.js';
 import { expand, git, matcher, parseConventional, readCommits, readJunit, readLcov, readPullRequests, readRepo, sourceHash, type TestCase } from './repo.js';
 
-import { isTestFile, rankFiles, readCodeIndex } from './code.js';
+import { MAX_BYTES, isTestFile, rankFiles, readCodeIndex } from './code.js';
 import { analyzeRuntime } from './runtime.js';
 import { readHistory } from './history.js';
 import { sameName, schemaFor } from './schemas.js';
@@ -50,7 +50,7 @@ export interface CompileOptions {
 }
 
 /** Warnings that only a code index can raise: without one, an accept entry for them is not idle, only unseen. */
-const NEEDS_INDEX = new Set(['runtime-drift', 'undeclared-import', 'not-in-code', 'dead-code', 'unused-reachable', 'shape-fields', 'undeclared-secret', 'unread-node']);
+const NEEDS_INDEX = new Set(['runtime-drift', 'undeclared-import', 'not-in-code', 'dead-code', 'unused-reachable', 'shape-fields', 'undeclared-secret', 'unread-node', 'unread-file']);
 /** The same for warnings that need a test report. */
 const NEEDS_REPORT = new Set(['no-test-match', 'outdated-report', 'report']);
 
@@ -1277,6 +1277,10 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
       if (!parts.length) continue;
       warn('unread-node', `"${n.id}" owns ${d.files} file${d.files === 1 ? '' : 's'} and none is in a language armature reads, so its ${parts.join(', ')} ${parts.length === 1 && /^1 /.test(parts[0]) ? 'is' : 'are'} not checked against them.${open_.length ? ` Prove each requirement with a test, or have a person read the files and run "armature confirm ${open_[0].ref}".` : ''}`, n.id, n.source);
     }
+    for (const s of cidx.skipped ?? []) {
+      const id = owner.get(s.path);
+      warn('unread-file', `${s.path} is ${Math.round(s.size / 1024)} KB, over the ${MAX_BYTES / 1024} KB the code index reads, so nothing in it is indexed or checked. Split it.`, id, s.path);
+    }
     for (const r of rt.reports) nodes.get(r.node)!.runtime = r;
     codeDeps.push(...rt.deps);
     for (const r of rt.reports) {
@@ -1631,13 +1635,23 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
   {
     for (const q of reqs.values()) if (q.tests.length || q.match.length || proof.has(q.ref) || q.confirmed) named.add(q.ref);
     const loose = [...reqs.values()].filter((q) => !named.has(q.ref));
-    if (loose.length) {
+    const canonical = (tag: string): string => {
+      const [nref, slug] = tag.split(':');
+      const nid = reqs.has(tag) ? null : resolveNode(nref);
+      return nid ? `${nid}:${slug}` : tag;
+    };
+    const tagsIn = (text: string): string[] => [...text.matchAll(/\[req ([^\]\s]+)\]/g)].map((m) => canonical(m[1]));
+    const wanting = [...reqs.values()].flatMap((q) => tagsIn(q.match.join('\n')).map((tag) => ({ q, tag })));
+    const tagged = new Set<string>();
+    if (loose.length || wanting.length) {
       // Tags in test titles count with no report to read them from: look for them in the source.
       // Only in test files: a plan that quotes a tag proves nothing.
       const found = repo.hasGit ? git(root, ['grep', '--untracked', '-o', '-I', '-E', '\\[req [^] ]+\\]']) : null;
-      let text = (found ?? '').split('\n').filter((l) => isTestFile(l.slice(0, l.indexOf(':')))).join('\n');
+      const listed = matcher([...reqs.values()].flatMap((q) => q.tests));
+      const isTest = (f: string): boolean => isTestFile(f) || testOwned.has(f) || listed(f);
+      let text = (found ?? '').split('\n').filter((l) => isTest(l.slice(0, l.indexOf(':')))).join('\n');
       if (found === null) {
-        for (const f of repo.files.filter((x) => isTestFile(x))) {
+        for (const f of repo.files.filter(isTest)) {
           try {
             text += fs.readFileSync(path.join(root, f), 'utf8');
           } catch {
@@ -1645,11 +1659,21 @@ export function compile(root: string, opts: CompileOptions = {}): Graph {
           }
         }
       }
-      for (const m of text.matchAll(/\[req ([^\]\s]+)\]/g)) {
-        const [nref, slug] = m[1].split(':');
-        const nid = reqs.has(m[1]) ? null : resolveNode(nref);
-        named.add(nid ? `${nid}:${slug}` : m[1]);
+      for (const tag of tagsIn(text)) {
+        tagged.add(tag);
+        named.add(tag);
       }
+    }
+    const untagged = new Map<string, Requirement[]>();
+    for (const { q, tag } of wanting) {
+      const n = nodes.get(q.node)!;
+      const state = changes.get(q.change ?? '')?.state;
+      if (tagged.has(tag) || proof.has(q.ref) || q.confirmed || n.files === 0 || n.unused || state === 'proposed' || state === 'dropped') continue;
+      const list = untagged.get(q.node) ?? [];
+      if (!list.includes(q)) untagged.set(q.node, [...list, q]);
+    }
+    for (const [id, list] of untagged) {
+      warn('missing-test-tag', `"${id}": ${list.length} requirement${list.length === 1 ? ' names a test tag' : 's name test tags'} that no test carries, so no test report can verify ${list.length === 1 ? 'it' : 'them'}: ${list.map((q) => q.id).join(', ')}. Put the tag of "match:" in the title of the test that proves it.`, id, nodes.get(id)!.source, list.map((q) => q.id));
     }
     const byNode = new Map<string, Requirement[]>();
     for (const q of loose) {

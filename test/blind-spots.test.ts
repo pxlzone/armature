@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { newSinceRun, problemsAt, pruneAccepts } from '../src/baseline.js';
-import { buildCodeIndex } from '../src/code.js';
+import { buildCodeIndex, MAX_BYTES } from '../src/code.js';
 import { compile, confirmRequirements } from '../src/compile.js';
 import { bashGate, writeGate } from '../src/gate.js';
 import { show } from '../src/render.js';
@@ -70,6 +70,59 @@ describe('requirements that name no test', () => {
     expect(messages(g, 'done-untested')[0]).toContain('api:ids-only');
     expect(messages(g, 'done-unchecked')[0]).toContain('1 of its requirements cannot be checked here');
     expect(g.problems.find((p) => p.code === 'done-untested')!.group).toBe('wrong');
+  });
+});
+
+describe('a requirement whose test tag no test carries', () => {
+  const tagWith = (extra = ''): void => write('armature/nodes/api.yaml', fs.readFileSync(path.join(root, 'armature/nodes/api.yaml'), 'utf8')
+    .replace('A log line names ids, never content.', `A log line names ids, never content.\n    match: "[req api:ids-only]"${extra}`));
+
+  it('is reported, and a document that quotes the tag does not count', () => {
+    tagWith();
+    write('docs/plan.md', 'We will tag it [req api:ids-only].\n');
+    const g = compile(root);
+    expect(messages(g, 'missing-test-tag')).toEqual([expect.stringContaining('"api": 1 requirement names a test tag that no test carries')]);
+    expect(g.problems.find((p) => p.code === 'missing-test-tag')!.items).toEqual(['ids-only']);
+  });
+
+  it('is not reported once a test carries the tag, by its full or its short name', () => {
+    tagWith();
+    write('src/api/server.test.ts', "it('keeps content out [req api:ids-only]', () => undefined);\n");
+    expect(messages(compile(root), 'missing-test-tag')).toEqual([]);
+    write('armature/nodes/shop.yaml', 'kind: group\nrole: the shop\n');
+    fs.mkdirSync(path.join(root, 'armature/nodes/shop'), { recursive: true });
+    fs.renameSync(path.join(root, 'armature/nodes/api.yaml'), path.join(root, 'armature/nodes/shop/api.yaml'));
+    expect(messages(compile(root), 'missing-test-tag')).toEqual([]);
+  });
+
+  it('counts a file the requirement lists as its test, whatever its name', () => {
+    tagWith('\n    tests: checks/logs.ts');
+    write('checks/logs.ts', "run('keeps content out [req api:ids-only]');\n");
+    expect(messages(compile(root), 'missing-test-tag')).toEqual([]);
+  });
+
+  it('waits while the change is only proposed, and speaks once it is approved', () => {
+    tagWith('\n    change: logs');
+    write('armature/changes/logs.yaml', 'title: Logs\nstate: proposed\n');
+    expect(messages(compile(root), 'missing-test-tag')).toEqual([]);
+    write('armature/changes/logs.yaml', 'title: Logs\nstate: approved\n');
+    expect(messages(compile(root), 'missing-test-tag')).toHaveLength(1);
+  });
+});
+
+describe('a source file too large for the index', () => {
+  it('is named, with its node, on every run until it is small enough', async () => {
+    write('src/api/bundle.ts', `export const data = '${'x'.repeat(MAX_BYTES)}';\n`);
+    for (let run = 0; run < 2; run++) {
+      await buildCodeIndex(root);
+      const found = compile(root).problems.filter((p) => p.code === 'unread-file');
+      expect(found).toHaveLength(1);
+      expect(found[0]).toMatchObject({ ref: 'api', file: 'src/api/bundle.ts' });
+      expect(found[0].message).toContain('src/api/bundle.ts is 2048 KB, over the 2048 KB');
+    }
+    write('src/api/bundle.ts', 'export const data = 1;\n');
+    await buildCodeIndex(root);
+    expect(messages(compile(root), 'unread-file')).toEqual([]);
   });
 });
 

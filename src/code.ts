@@ -98,13 +98,15 @@ export interface CodeFile {
 }
 
 /** Bump when extraction changes, so unchanged files are parsed again with the new rules. */
-export const EXTRACTOR = 16;
+export const EXTRACTOR = 17;
 
 export interface CodeIndex {
   version: 3;
   extractor?: number;
   builtAt: string;
   files: Record<string, CodeFile>;
+  /** Source files too large to read, so a check can name them. */
+  skipped?: Array<{ path: string; size: number }>;
 }
 
 const LANG_OF: Record<string, string> = {
@@ -126,7 +128,8 @@ export function isTestFile(file: string): boolean {
 export const JAVA_TEST_HINT = '@Test';
 const TS_EXT = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
 const SKIP = /(^|\/)(node_modules|dist|build|\.next|\.turbo|coverage|vendor|__pycache__|\.venv|target)\//;
-const MAX_BYTES = 400 * 1024;
+/** Guards against generated bundles. A file over it is recorded as skipped, and the check names it. */
+export const MAX_BYTES = 2 * 1024 * 1024;
 
 export function indexPath(root: string): string {
   return path.join(root, MODEL_DIR, '.cache', 'code-index.json');
@@ -144,6 +147,22 @@ export function readCodeIndex(root: string): CodeIndex | null {
 function oneLine(text: string, max: number): string {
   const first = text.split('\n')[0].replace(/\s+/g, ' ').trim();
   return first.length > max ? `${first.slice(0, max - 1)}…` : first;
+}
+
+/** The line of an offset. The line starts are read once: counting from the top each time is slow in a large file. */
+function lineFinder(text: string): (at: number) => number {
+  const ends: number[] = [];
+  for (let i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) ends.push(i);
+  return (at) => {
+    let lo = 0;
+    let hi = ends.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (ends[mid] < at) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo + 1;
+  };
 }
 
 /** The declaration without its body: enough to know how to call or use it. */
@@ -325,7 +344,7 @@ function tsRefs(root: any, symbols: CodeSymbol[], imports: Raw['imports']): Code
       if (called) prev.c = 1;
     } else out.set(key, { n: name, l: row + 1, in: where, c: called ? 1 : 0, x: 1 });
   }
-  return [...out.values()].slice(0, 600);
+  return [...out.values()];
 }
 
 const DRIZZLE_TYPES: Array<[RegExp, string]> = [
@@ -483,7 +502,7 @@ function tsHints(raw: string): RuntimeHint[] {
   const out: RuntimeHint[] = [];
   // A comment that mentions a route or a path is not code that serves or calls it.
   const source = withoutComments(raw);
-  const lineAt = (i: number): number => source.slice(0, i).split('\n').length;
+  const lineAt = lineFinder(source);
   for (const m of source.matchAll(/\b(?:app|fastify|server|router|instance|api|f|r)\s*\.\s*(get|post|put|patch|delete)\s*(?:<[^>]*>)?\(\s*["'`](\/[^"'`]*)["'`]/g)) out.push({ k: 'route', v: m[2], op: m[1].toUpperCase(), l: lineAt(m.index ?? 0) });
   for (const m of source.matchAll(/method\s*:\s*["'`](GET|POST|PUT|PATCH|DELETE)["'`]\s*,\s*url\s*:\s*["'`](\/[^"'`]*)["'`]/g)) out.push({ k: 'route', v: m[2], op: m[1], l: lineAt(m.index ?? 0) });
   for (const m of source.matchAll(/["'`]([^"'`\n]*?(\/api\/[A-Za-z0-9_\-/:.${}]+))[^"'`\n]*["'`]/g)) {
@@ -625,7 +644,7 @@ export function extractSql(source: string): { ops: SqlOp[]; symbols: CodeSymbol[
   const text = source.replace(/--[^\n]*/g, '');
   const ops: SqlOp[] = [];
   const symbols: CodeSymbol[] = [];
-  const lineAt = (i: number): number => text.slice(0, i).split('\n').length;
+  const lineAt = lineFinder(text);
   const re = /create\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:"?[a-z_]+"?\.)?"?([a-z_][a-z0-9_]*)"?\s*\(|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?[a-z_]+"?\.)?"?([a-z_][a-z0-9_]*)"?\s+([^;]+);|create\s+(?:or\s+replace\s+)?(view|function|materialized\s+view)\s+(?:"?[a-z_]+"?\.)?"?([a-z_][a-z0-9_]*)"?/gi;
   for (const m of text.matchAll(re)) {
     if (m[1]) {
@@ -733,7 +752,7 @@ function extractPy(root: any, source: string): Raw {
     else seen.set(key, { n: name, l: call.startPosition.row + 1, in: where, c: 1, x: 1 });
   }
   const hints: RuntimeHint[] = [];
-  const lineAt = (i: number): number => source.slice(0, i).split('\n').length;
+  const lineAt = lineFinder(source);
   for (const m of withoutComments(source).matchAll(/@\w+\.(get|post|put|patch|delete)\(\s*["'](\/[^"']*)["']/g)) hints.push({ k: 'route', v: m[2], op: m[1].toUpperCase(), l: lineAt(m.index ?? 0) });
   if (/^if\s+__name__\s*==\s*["']__main__["']/m.test(source)) hints.push({ k: 'main', v: '__main__', l: 1 });
   sqlHints(source, hints, lineAt);
@@ -964,7 +983,7 @@ function useLeaves(node: any, prefix: string[]): UseLeaf[] {
 
 function rustHints(source: string, mainLine: number): RuntimeHint[] {
   const code = rustWithoutComments(source);
-  const lineAt = (i: number): number => code.slice(0, i).split('\n').length;
+  const lineAt = lineFinder(code);
   // Rocket writes parameters as <id>; a query string is not part of the route.
   const route = (p: string): string => p.split('?')[0].replace(/<([^>./]+)(?:\.\.)?>/g, ':$1');
   const out: RuntimeHint[] = [];
@@ -1213,7 +1232,7 @@ function extractRust(root: any, source: string): Raw {
       note(name, id.startPosition.row, called, text);
     }
   }
-  return { symbols, imports, refs: [...refs.values()].slice(0, 600), schemas, enums, hints: rustHints(source, mainLine) };
+  return { symbols, imports, refs: [...refs.values()], schemas, enums, hints: rustHints(source, mainLine) };
 }
 
 /**
@@ -1560,14 +1579,14 @@ function extractJava(root: any, source: string): Raw {
     } else refs.set(key, { n: text, l: row + 1, in: where, c: called ? 1 : 0, x: 1 });
   }
   const clean = withoutComments(source);
-  const lineAt = (i: number): number => clean.slice(0, i).split('\n').length;
+  const lineAt = lineFinder(clean);
   const hints: RuntimeHint[] = [...beanHints];
   // Paths handed to an HTTP client: the same /api/ rule as for TypeScript.
   for (const m of clean.matchAll(/"([^"\n]*?(\/api\/[A-Za-z0-9_\-/:.{}]+))[^"\n]*"/g)) {
     hints.push({ k: 'http', v: m[2].replace(/\{[^}]*\}/g, ':p').replace(/\/+$/, ''), l: lineAt(m.index ?? 0) });
   }
   sqlHints(clean, hints, lineAt);
-  return { symbols, imports, refs: [...refs.values()].slice(0, 600), schemas, enums, hints: [...dedupeHints(hints).slice(0, 200), ...envHints(clean, lineAt)] };
+  return { symbols, imports, refs: [...refs.values()], schemas, enums, hints: [...dedupeHints(hints).slice(0, 200), ...envHints(clean, lineAt)] };
 }
 
 const STOP = new Set('the and for with from this that not are was were has have had but its into out all any can will would should could may must use used using via per get set new old true false null undefined async await void string number boolean unknown self def none str int float bool src lib index test tests const let var function export import type interface class return else then when what which who how why also only just like make made more most some such than them they there these those very each other over same where while about after again before being both does doing down during few further here itself once own too until upon'.split(' '));
@@ -1607,6 +1626,36 @@ function termsOf(file: string, symbols: CodeSymbol[], source: string): Record<st
   return Object.fromEntries([...t].sort((a, b) => b[1] - a[1]).slice(0, 120).map(([w, n]) => [w, Math.round(n * 100) / 100]));
 }
 
+/**
+ * The files a package.json "exports" map gives for a subpath, without the leading "./" ('' for the package itself).
+ * Conditions are not evaluated: every target is returned, type declarations last.
+ */
+function exportTargets(exports: unknown, sub: string): string[] {
+  const isMap = !!exports && typeof exports === 'object' && !Array.isArray(exports) && Object.keys(exports).some((k) => k.startsWith('.'));
+  const map = (isMap ? exports : { '.': exports }) as Record<string, unknown>;
+  const key = sub ? `./${sub}` : '.';
+  let target = map[key];
+  let star = '';
+  if (target === undefined) {
+    // The longest prefix wins, as in Node.
+    for (const k of Object.keys(map).filter((x) => x.includes('*')).sort((a, b) => b.indexOf('*') - a.indexOf('*'))) {
+      const [head, tail] = k.split('*');
+      if (key.length < head.length + tail.length || !key.startsWith(head) || !key.endsWith(tail)) continue;
+      target = map[k];
+      star = key.slice(head.length, key.length - tail.length);
+      break;
+    }
+  }
+  const out: string[] = [];
+  const walk = (v: unknown): void => {
+    if (typeof v === 'string') out.push(v.replaceAll('*', star));
+    else if (v && typeof v === 'object') Object.values(v).forEach(walk);
+  };
+  walk(target);
+  const types = (t: string): number => Number(/\.d\.[cm]?ts$/.test(t));
+  return out.sort((a, b) => types(a) - types(b));
+}
+
 interface Resolver {
   /** files: every file of a package, for a Java wildcard import. rest: for Rust, the path segments left after the module file, the first being the item taken from it. */
   (from: string, spec: string, lang: string): { file: string | null; pkg?: string; files?: string[]; rest?: string[] };
@@ -1628,12 +1677,12 @@ function makeResolver(root: string, files: Set<string>): Resolver {
     return null;
   };
   // Workspace packages by name.
-  const packages = new Map<string, string>();
+  const packages = new Map<string, { dir: string; exports: unknown }>();
   for (const f of files) {
     if (path.posix.basename(f) !== 'package.json' || SKIP.test(`${f}`)) continue;
     try {
       const pkg = JSON.parse(fs.readFileSync(path.join(root, f), 'utf8'));
-      if (pkg.name) packages.set(pkg.name, path.posix.dirname(f));
+      if (pkg.name) packages.set(pkg.name, { dir: path.posix.dirname(f), exports: pkg.exports });
     } catch {
       /* unreadable package.json */
     }
@@ -1730,9 +1779,15 @@ function makeResolver(root: string, files: Set<string>): Resolver {
     }
     const parts = spec.split('/');
     const name = spec.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0];
-    const pkgDir = packages.get(name);
-    if (pkgDir !== undefined) {
+    const workspace = packages.get(name);
+    if (workspace) {
+      const pkgDir = workspace.dir;
       const sub = spec.slice(name.length).replace(/^\//, '');
+      for (const t of exportTargets(workspace.exports, sub)) {
+        // Built output has its source next to it, and only the source is indexed: dist/x.js -> src/x.ts.
+        const hit = tryFile(`${pkgDir}/${t.replace(/^(\.\/)?(dist|build|out)\//, 'src/')}`) ?? tryFile(`${pkgDir}/${t}`);
+        if (hit) return { file: hit };
+      }
       const candidates = sub ? [`${pkgDir}/src/${sub}`, `${pkgDir}/${sub}`, `${pkgDir}/lib/${sub}`] : [`${pkgDir}/src/index`, `${pkgDir}/index`, `${pkgDir}/src/main`, `${pkgDir}/lib/index`];
       for (const c of candidates) {
         const hit = tryFile(c);
@@ -1776,6 +1831,7 @@ export async function buildCodeIndex(root: string): Promise<IndexResult> {
   const prior = readCodeIndex(root);
   const old = prior?.extractor === EXTRACTOR ? prior : null;
   const files: Record<string, CodeFile> = {};
+  const skipped: Array<{ path: string; size: number }> = [];
   const resolve = makeResolver(root, all);
   let parsed = 0;
   let reused = 0;
@@ -1788,7 +1844,10 @@ export async function buildCodeIndex(root: string): Promise<IndexResult> {
     } catch {
       continue;
     }
-    if (st.size > MAX_BYTES) continue;
+    if (st.size > MAX_BYTES) {
+      skipped.push({ path: f, size: st.size });
+      continue;
+    }
     const lang = LANG_OF[path.extname(f)];
     const prev = old?.files[f];
     let entry: Omit<CodeFile, 'path' | 'lang' | 'mtime' | 'size' | 'imports' | 'test'> & { imports: Raw['imports'] };
@@ -1856,7 +1915,7 @@ export async function buildCodeIndex(root: string): Promise<IndexResult> {
       }),
     };
   }
-  const index: CodeIndex = { version: 3, extractor: EXTRACTOR, builtAt: new Date().toISOString(), files };
+  const index: CodeIndex = { version: 3, extractor: EXTRACTOR, builtAt: new Date().toISOString(), files, ...(skipped.length ? { skipped } : {}) };
   const out = indexPath(root);
   fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, JSON.stringify(index));
