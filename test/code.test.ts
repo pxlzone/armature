@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { buildCodeIndex, readCodeIndex } from '../src/code.js';
 import { codeDeps, codeMap, findSymbol } from '../src/codeview.js';
 import { compile } from '../src/compile.js';
+import { callersOf } from '../src/context.js';
 
 function repo(): string {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'armature-code-'));
@@ -61,6 +62,36 @@ describe('code index', () => {
     const again = await buildCodeIndex(root);
     expect(again.parsed).toBe(1);
     expect(again.reused).toBe(7);
+  });
+
+  it('resolves a workspace subpath through the exports of its package.json', async () => {
+    const root = repo();
+    const put = (rel: string, body: string): void => {
+      fs.mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+      fs.writeFileSync(path.join(root, rel), body);
+    };
+    put('packages/kit/package.json', JSON.stringify({ name: '@shop/kit', private: true, exports: {
+      './price': './src/types/price.ts',
+      './built': { types: './dist/built.d.ts', import: './dist/built.js' },
+      './forms/*': './src/ui/*.ts',
+    } }));
+    for (const f of ['types/price', 'built', 'ui/address', 'plain']) put(`packages/kit/src/${f}.ts`, 'export const x = 1;\n');
+    put('apps/api/src/kit.test.ts', "import '@shop/kit/price';\nimport '@shop/kit/built';\nimport '@shop/kit/forms/address';\nimport '@shop/kit/plain';\nimport '@shop/kit/none';\n");
+    const { index } = await buildCodeIndex(root);
+    expect(index.files['apps/api/src/kit.test.ts'].imports.map((i) => i.file)).toEqual([
+      'packages/kit/src/types/price.ts', 'packages/kit/src/built.ts', 'packages/kit/src/ui/address.ts', 'packages/kit/src/plain.ts', null,
+    ]);
+    expect(compile(root).dead.map((d) => d.path).filter((f) => f.startsWith('packages/kit'))).toEqual([]);
+  });
+
+  it('reads a source file of several hundred kilobytes, with every use in it', async () => {
+    const root = repo();
+    const body = Array.from({ length: 700 }, (_, i) => `export function step${i}() { return checked(${i}); } // ${'x'.repeat(900)}\n`).join('');
+    fs.writeFileSync(path.join(root, 'apps/api/src/big.ts'), `export function checked(n: number) { return n; }\n${body}`);
+    const { index } = await buildCodeIndex(root);
+    expect(index.files['apps/api/src/big.ts'].size).toBeGreaterThan(600_000);
+    expect(index.skipped).toBeUndefined();
+    expect(callersOf(index, 'apps/api/src/big.ts', 'checked')).toHaveLength(700);
   });
 });
 

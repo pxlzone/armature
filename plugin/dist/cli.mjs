@@ -15412,6 +15412,14 @@ var WARNING_INFO = {
 		group: "incomplete",
 		what: "A node owns files, none in a language the code index reads (configuration, for instance), so its links, interfaces and requirements are not checked against them."
 	},
+	"unread-file": {
+		group: "incomplete",
+		what: "A source file is too large for the code index, so its symbols, imports, tables and routes are missing from every answer."
+	},
+	"missing-test-tag": {
+		group: "incomplete",
+		what: "A requirement names a test tag (\"match: [req node:id]\") that no test title carries, so no test report can verify it."
+	},
 	"no-auth": {
 		group: "incomplete",
 		what: "An entry point (an interface an actor, an outside system or a client links to) does not say who may call it. Add \"auth:\"."
@@ -19988,7 +19996,8 @@ var TS_EXT = [
 	".cjs"
 ];
 var SKIP$2 = /(^|\/)(node_modules|dist|build|\.next|\.turbo|coverage|vendor|__pycache__|\.venv|target)\//;
-var MAX_BYTES$1 = 409600;
+/** Guards against generated bundles. A file over it is recorded as skipped, and the check names it. */
+var MAX_BYTES$1 = 2097152;
 function indexPath(root) {
 	return path.join(root, MODEL_DIR, ".cache", "code-index.json");
 }
@@ -20003,6 +20012,21 @@ function readCodeIndex(root) {
 function oneLine(text, max) {
 	const first = text.split("\n")[0].replace(/\s+/g, " ").trim();
 	return first.length > max ? `${first.slice(0, max - 1)}…` : first;
+}
+/** The line of an offset. The line starts are read once: counting from the top each time is slow in a large file. */
+function lineFinder(text) {
+	const ends = [];
+	for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) ends.push(i);
+	return (at) => {
+		let lo = 0;
+		let hi = ends.length;
+		while (lo < hi) {
+			const mid = lo + hi >> 1;
+			if (ends[mid] < at) lo = mid + 1;
+			else hi = mid;
+		}
+		return lo + 1;
+	};
 }
 /** The declaration without its body: enough to know how to call or use it. */
 function signature(text) {
@@ -20225,7 +20249,7 @@ function tsRefs(root, symbols, imports) {
 			x: 1
 		});
 	}
-	return [...out.values()].slice(0, 600);
+	return [...out.values()];
 }
 var DRIZZLE_TYPES = [
 	[/^uuid$/, "uuid"],
@@ -20393,7 +20417,7 @@ function tsTypeSchemas(root, out, enums) {
 function tsHints(raw) {
 	const out = [];
 	const source = withoutComments(raw);
-	const lineAt = (i) => source.slice(0, i).split("\n").length;
+	const lineAt = lineFinder(source);
 	for (const m of source.matchAll(/\b(?:app|fastify|server|router|instance|api|f|r)\s*\.\s*(get|post|put|patch|delete)\s*(?:<[^>]*>)?\(\s*["'`](\/[^"'`]*)["'`]/g)) out.push({
 		k: "route",
 		v: m[2],
@@ -20577,7 +20601,7 @@ function extractSql(source) {
 	const text = source.replace(/--[^\n]*/g, "");
 	const ops = [];
 	const symbols = [];
-	const lineAt = (i) => text.slice(0, i).split("\n").length;
+	const lineAt = lineFinder(text);
 	for (const m of text.matchAll(/create\s+(?:unlogged\s+)?table\s+(?:if\s+not\s+exists\s+)?(?:"?[a-z_]+"?\.)?"?([a-z_][a-z0-9_]*)"?\s*\(|alter\s+table\s+(?:if\s+exists\s+)?(?:only\s+)?(?:"?[a-z_]+"?\.)?"?([a-z_][a-z0-9_]*)"?\s+([^;]+);|create\s+(?:or\s+replace\s+)?(view|function|materialized\s+view)\s+(?:"?[a-z_]+"?\.)?"?([a-z_][a-z0-9_]*)"?/gi)) if (m[1]) {
 		let depth = 1;
 		let i = (m.index ?? 0) + m[0].length;
@@ -20735,7 +20759,7 @@ function extractPy(root, source) {
 		});
 	}
 	const hints = [];
-	const lineAt = (i) => source.slice(0, i).split("\n").length;
+	const lineAt = lineFinder(source);
 	for (const m of withoutComments(source).matchAll(/@\w+\.(get|post|put|patch|delete)\(\s*["'](\/[^"']*)["']/g)) hints.push({
 		k: "route",
 		v: m[2],
@@ -20979,7 +21003,7 @@ function useLeaves(node, prefix) {
 }
 function rustHints(source, mainLine) {
 	const code = rustWithoutComments(source);
-	const lineAt = (i) => code.slice(0, i).split("\n").length;
+	const lineAt = lineFinder(code);
 	const route = (p) => p.split("?")[0].replace(/<([^>./]+)(?:\.\.)?>/g, ":$1");
 	const out = [];
 	for (const m of code.matchAll(/(?:\.route\(\s*"(\/[^"]*)"\s*,|\bresource\(\s*"(\/[^"]*)"\s*\))/g)) {
@@ -21301,7 +21325,7 @@ function extractRust(root, source) {
 	return {
 		symbols,
 		imports,
-		refs: [...refs.values()].slice(0, 600),
+		refs: [...refs.values()],
 		schemas,
 		enums,
 		hints: rustHints(source, mainLine)
@@ -21732,7 +21756,7 @@ function extractJava(root, source) {
 		});
 	}
 	const clean = withoutComments(source);
-	const lineAt = (i) => clean.slice(0, i).split("\n").length;
+	const lineAt = lineFinder(clean);
 	const hints = [...beanHints];
 	for (const m of clean.matchAll(/"([^"\n]*?(\/api\/[A-Za-z0-9_\-/:.{}]+))[^"\n]*"/g)) hints.push({
 		k: "http",
@@ -21743,7 +21767,7 @@ function extractJava(root, source) {
 	return {
 		symbols,
 		imports,
-		refs: [...refs.values()].slice(0, 600),
+		refs: [...refs.values()],
 		schemas,
 		enums,
 		hints: [...dedupeHints(hints).slice(0, 200), ...envHints(clean, lineAt)]
@@ -21775,6 +21799,31 @@ function termsOf(file, symbols, source) {
 	add(words(source.slice(0, 6e4)).slice(0, 4e3), .25);
 	return Object.fromEntries([...t].sort((a, b) => b[1] - a[1]).slice(0, 120).map(([w, n]) => [w, Math.round(n * 100) / 100]));
 }
+/**
+* The files a package.json "exports" map gives for a subpath, without the leading "./" ('' for the package itself).
+* Conditions are not evaluated: every target is returned, type declarations last.
+*/
+function exportTargets(exports, sub) {
+	const map = !!exports && typeof exports === "object" && !Array.isArray(exports) && Object.keys(exports).some((k) => k.startsWith(".")) ? exports : { ".": exports };
+	const key = sub ? `./${sub}` : ".";
+	let target = map[key];
+	let star = "";
+	if (target === void 0) for (const k of Object.keys(map).filter((x) => x.includes("*")).sort((a, b) => b.indexOf("*") - a.indexOf("*"))) {
+		const [head, tail] = k.split("*");
+		if (key.length < head.length + tail.length || !key.startsWith(head) || !key.endsWith(tail)) continue;
+		target = map[k];
+		star = key.slice(head.length, key.length - tail.length);
+		break;
+	}
+	const out = [];
+	const walk = (v) => {
+		if (typeof v === "string") out.push(v.replaceAll("*", star));
+		else if (v && typeof v === "object") Object.values(v).forEach(walk);
+	};
+	walk(target);
+	const types = (t) => Number(/\.d\.[cm]?ts$/.test(t));
+	return out.sort((a, b) => types(a) - types(b));
+}
 function stripJsonComments(text) {
 	return text.replace(/("(?:[^"\\]|\\.)*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (m, str) => str ?? "").replace(/,(\s*[}\]])/g, "$1");
 }
@@ -21794,7 +21843,10 @@ function makeResolver(root, files) {
 		if (path.posix.basename(f) !== "package.json" || SKIP$2.test(`${f}`)) continue;
 		try {
 			const pkg = JSON.parse(fs.readFileSync(path.join(root, f), "utf8"));
-			if (pkg.name) packages.set(pkg.name, path.posix.dirname(f));
+			if (pkg.name) packages.set(pkg.name, {
+				dir: path.posix.dirname(f),
+				exports: pkg.exports
+			});
 		} catch {}
 	}
 	const aliases = [];
@@ -21892,9 +21944,14 @@ function makeResolver(root, files) {
 		}
 		const parts = spec.split("/");
 		const name = spec.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0];
-		const pkgDir = packages.get(name);
-		if (pkgDir !== void 0) {
+		const workspace = packages.get(name);
+		if (workspace) {
+			const pkgDir = workspace.dir;
 			const sub = spec.slice(name.length).replace(/^\//, "");
+			for (const t of exportTargets(workspace.exports, sub)) {
+				const hit = tryFile(`${pkgDir}/${t.replace(/^(\.\/)?(dist|build|out)\//, "src/")}`) ?? tryFile(`${pkgDir}/${t}`);
+				if (hit) return { file: hit };
+			}
 			const candidates = sub ? [
 				`${pkgDir}/src/${sub}`,
 				`${pkgDir}/${sub}`,
@@ -21951,8 +22008,9 @@ async function buildCodeIndex(root) {
 	const mdir = MODEL_DIR;
 	const wanted = repo.files.filter((f) => LANG_OF[path.extname(f)] && !SKIP$2.test(`/${f}`) && !f.endsWith(".d.ts") && !/\.min\.js$/.test(f) && !f.startsWith(`${mdir}/`));
 	const prior = readCodeIndex(root);
-	const old = prior?.extractor === 16 ? prior : null;
+	const old = prior?.extractor === 17 ? prior : null;
 	const files = {};
+	const skipped = [];
 	const resolve = makeResolver(root, all);
 	let parsed = 0;
 	let reused = 0;
@@ -21965,7 +22023,13 @@ async function buildCodeIndex(root) {
 		} catch {
 			continue;
 		}
-		if (st.size > MAX_BYTES$1) continue;
+		if (st.size > 2097152) {
+			skipped.push({
+				path: f,
+				size: st.size
+			});
+			continue;
+		}
 		const lang = LANG_OF[path.extname(f)];
 		const prev = old?.files[f];
 		let entry;
@@ -22074,9 +22138,10 @@ async function buildCodeIndex(root) {
 	}
 	const index = {
 		version: 3,
-		extractor: 16,
+		extractor: 17,
 		builtAt: (/* @__PURE__ */ new Date()).toISOString(),
-		files
+		files,
+		...skipped.length ? { skipped } : {}
 	};
 	const out = indexPath(root);
 	fs.mkdirSync(path.dirname(out), { recursive: true });
@@ -23818,7 +23883,8 @@ var NEEDS_INDEX = /* @__PURE__ */ new Set([
 	"unused-reachable",
 	"shape-fields",
 	"undeclared-secret",
-	"unread-node"
+	"unread-node",
+	"unread-file"
 ]);
 /** The same for warnings that need a test report. */
 var NEEDS_REPORT = /* @__PURE__ */ new Set([
@@ -25212,6 +25278,10 @@ function compile$1(root, opts = {}) {
 			if (!parts.length) continue;
 			warn("unread-node", `"${n.id}" owns ${d.files} file${d.files === 1 ? "" : "s"} and none is in a language armature reads, so its ${parts.join(", ")} ${parts.length === 1 && /^1 /.test(parts[0]) ? "is" : "are"} not checked against them.${open_.length ? ` Prove each requirement with a test, or have a person read the files and run "armature confirm ${open_[0].ref}".` : ""}`, n.id, n.source);
 		}
+		for (const s of cidx.skipped ?? []) {
+			const id = owner.get(s.path);
+			warn("unread-file", `${s.path} is ${Math.round(s.size / 1024)} KB, over the ${MAX_BYTES$1 / 1024} KB the code index reads, so nothing in it is indexed or checked. Split it.`, id, s.path);
+		}
 		for (const r of rt.reports) nodes.get(r.node).runtime = r;
 		codeDeps.push(...rt.deps);
 		for (const r of rt.reports) {
@@ -25646,7 +25716,18 @@ function compile$1(root, opts = {}) {
 	{
 		for (const q of reqs.values()) if (q.tests.length || q.match.length || proof.has(q.ref) || q.confirmed) named.add(q.ref);
 		const loose = [...reqs.values()].filter((q) => !named.has(q.ref));
-		if (loose.length) {
+		const canonical = (tag) => {
+			const [nref, slug] = tag.split(":");
+			const nid = reqs.has(tag) ? null : resolveNode(nref);
+			return nid ? `${nid}:${slug}` : tag;
+		};
+		const tagsIn = (text) => [...text.matchAll(/\[req ([^\]\s]+)\]/g)].map((m) => canonical(m[1]));
+		const wanting = [...reqs.values()].flatMap((q) => tagsIn(q.match.join("\n")).map((tag) => ({
+			q,
+			tag
+		})));
+		const tagged = /* @__PURE__ */ new Set();
+		if (loose.length || wanting.length) {
 			const found = repo.hasGit ? git$1(root, [
 				"grep",
 				"--untracked",
@@ -25655,16 +25736,26 @@ function compile$1(root, opts = {}) {
 				"-E",
 				"\\[req [^] ]+\\]"
 			]) : null;
-			let text = (found ?? "").split("\n").filter((l) => isTestFile(l.slice(0, l.indexOf(":")))).join("\n");
-			if (found === null) for (const f of repo.files.filter((x) => isTestFile(x))) try {
+			const listed = matcher([...reqs.values()].flatMap((q) => q.tests));
+			const isTest = (f) => isTestFile(f) || testOwned.has(f) || listed(f);
+			let text = (found ?? "").split("\n").filter((l) => isTest(l.slice(0, l.indexOf(":")))).join("\n");
+			if (found === null) for (const f of repo.files.filter(isTest)) try {
 				text += fs.readFileSync(path.join(root, f), "utf8");
 			} catch {}
-			for (const m of text.matchAll(/\[req ([^\]\s]+)\]/g)) {
-				const [nref, slug] = m[1].split(":");
-				const nid = reqs.has(m[1]) ? null : resolveNode(nref);
-				named.add(nid ? `${nid}:${slug}` : m[1]);
+			for (const tag of tagsIn(text)) {
+				tagged.add(tag);
+				named.add(tag);
 			}
 		}
+		const untagged = /* @__PURE__ */ new Map();
+		for (const { q, tag } of wanting) {
+			const n = nodes.get(q.node);
+			const state = changes.get(q.change ?? "")?.state;
+			if (tagged.has(tag) || proof.has(q.ref) || q.confirmed || n.files === 0 || n.unused || state === "proposed" || state === "dropped") continue;
+			const list = untagged.get(q.node) ?? [];
+			if (!list.includes(q)) untagged.set(q.node, [...list, q]);
+		}
+		for (const [id, list] of untagged) warn("missing-test-tag", `"${id}": ${list.length} requirement${list.length === 1 ? " names a test tag" : "s name test tags"} that no test carries, so no test report can verify ${list.length === 1 ? "it" : "them"}: ${list.map((q) => q.id).join(", ")}. Put the tag of "match:" in the title of the test that proves it.`, id, nodes.get(id).source, list.map((q) => q.id));
 		const byNode = /* @__PURE__ */ new Map();
 		for (const q of loose) {
 			const n = nodes.get(q.node);
